@@ -125,24 +125,7 @@ public class TFSRollbackEnvironmentTest extends IdeaAbstractTest {
         rollbackEnvironment.rollbackChanges(changes, exceptions, mockRollbackProgressListener);
                 tfsFileUtilStatic.verify(() -> TfsFileUtil.refreshAndMarkDirty(any(Project.class), any(List.class), anyBoolean()), never());
         assertEquals(1, exceptions.size());
-    }
-
-    @Test
-    public void testRollbackMissingFileDeletion_Happy() {
-        rollbackEnvironment.rollbackMissingFileDeletion(ImmutableList.of(filePath1, filePath2, filePath3),
-                exceptions, mockRollbackProgressListener);
-                commandUtilsStatic.verify(() -> CommandUtils.forceGetFile(mockServerContext, "/path/to/file1"), times(1));
-                commandUtilsStatic.verify(() -> CommandUtils.forceGetFile(mockServerContext, "/path/to/file2"), times(1));
-                commandUtilsStatic.verify(() -> CommandUtils.forceGetFile(mockServerContext, "/path/to/file3"), times(1));
-    }
-
-    @Test
-    public void testRollbackMissingFileDeletion_Exception() {
-        commandUtilsStatic.when(() -> CommandUtils.forceGetFile(mockServerContext, "/path/to/file1"))
-                .thenThrow(new RuntimeException("test error"));
-
-        rollbackEnvironment.rollbackMissingFileDeletion(ImmutableList.of(filePath1), exceptions, mockRollbackProgressListener);
-        assertEquals(1, exceptions.size());
+        assertEquals("test error", exceptions.get(0).getMessage());
     }
 
     private void setupRollbackChanges() {

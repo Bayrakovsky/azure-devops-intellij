@@ -27,6 +27,7 @@ import com.intellij.openapi.options.Configurable;
 import com.intellij.openapi.options.ShowSettingsUtil;import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.progress.util.BackgroundTaskUtil;
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.vcs.AbstractVcs;
@@ -56,6 +57,7 @@ import com.microsoft.alm.plugin.context.ServerContext;
 import com.microsoft.alm.plugin.context.ServerContextManager;
 import com.microsoft.alm.plugin.external.exceptions.SyncException;
 import com.microsoft.alm.plugin.external.exceptions.ToolException;
+import com.microsoft.alm.plugin.external.exceptions.WorkspaceCouldNotBeDeterminedException;
 import com.microsoft.alm.plugin.external.tools.TfTool;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
 import com.microsoft.alm.plugin.idea.common.services.LocalizationServiceImpl;
@@ -249,6 +251,10 @@ public class TFSVcs extends AbstractVcs {
         if (throwable instanceof VcsException) {
             return (VcsException) throwable;
         }
+        if (throwable instanceof ProcessCanceledException) {
+            // The user knows that, so it must not be shown as an error
+            throw (ProcessCanceledException) throwable;
+        }
 
         String message = LocalizationServiceImpl.getInstance().getExceptionMessage(throwable);
         final VcsException exception = new VcsException(message, throwable);
@@ -262,21 +268,28 @@ public class TFSVcs extends AbstractVcs {
     /**
      * This method is used by the environment classes to get the ServerContext.
      * We do not cache it here because it should already be cached in the ServerContextManager.
+     *
+     * @param throwIfNotFound whether to throw an exception instead of returning null when the workspace is unknown or the
+     *                        user isn't signed in. The user sees the message of the exception.
      */
     public ServerContext getServerContext(boolean throwIfNotFound) {
         final RepositoryContext repositoryContext = VcsHelper.getRepositoryContext(getProject());
         logger.info("TFSVcs.getServerContext repositoryContext is null: " + (repositoryContext == null));
 
-        final ServerContext serverContext = repositoryContext != null
-                && StringUtils.isNotEmpty(repositoryContext.getTeamProjectName())
-                && StringUtils.isNotEmpty(repositoryContext.getUrl()) ?
-                ServerContextManager.getInstance().createContextFromTfvcServerUrl(
-                        URI.create(repositoryContext.getUrl()), repositoryContext.getTeamProjectName(), true)
-                : null;
+        if (repositoryContext == null || StringUtils.isEmpty(repositoryContext.getUrl())) {
+            if (throwIfNotFound) {
+                throw new WorkspaceCouldNotBeDeterminedException();
+            }
+            return null;
+        }
 
+        // The name of the team project is empty if the project folder is mapped to the root of the collection
+        final ServerContext serverContext = ServerContextManager.getInstance().createContextFromTfvcServerUrl(
+                URI.create(repositoryContext.getUrl()), repositoryContext.getTeamProjectName(), true);
         if (serverContext == null && throwIfNotFound) {
-            // TODO: throw a better error b/c this is what the user sees and it's confusing
-            throw new NotAuthorizedException(repositoryContext != null ? repositoryContext.getUrl() : "");
+            throw new NotAuthorizedException(
+                    TfPluginBundle.message(TfPluginBundle.KEY_WORKSPACE_DIALOG_ERRORS_AUTH_FAILED, repositoryContext.getUrl()),
+                    repositoryContext.getUrl());
         }
         return serverContext;
     }

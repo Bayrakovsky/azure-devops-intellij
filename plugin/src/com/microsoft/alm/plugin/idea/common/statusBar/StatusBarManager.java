@@ -88,15 +88,19 @@ public class StatusBarManager {
     }
 
     private static void updateWidgets(final StatusBar statusBar, final Project project, final boolean allowPrompt) {
-        BuildWidget buildWidget = (BuildWidget) statusBar.getWidget(BuildWidget.getID());
-        if (buildWidget == null) {
+        final BuildWidget widget = (BuildWidget) statusBar.getWidget(BuildWidget.getID());
+        if (widget == null) {
             return;
         }
 
-        // Attempt to get the current repository context (if none, then the status stays as it was)
-        final RepositoryContext repositoryContext = VcsHelper.getRepositoryContext(project);
-        if (repositoryContext != null) {
-            final BuildWidget widget = buildWidget;
+        // Finding the TFVC workspace may take a while, so it must not be done on the UI thread
+        IdeaHelper.executeOnPooledThread(() -> {
+            // Attempt to get the current repository context (if none, then the status stays as it was)
+            final RepositoryContext repositoryContext = VcsHelper.getRepositoryContext(project);
+            if (repositoryContext == null) {
+                // The repository hasn't been opened yet, we should get an event when it is opened
+                return;
+            }
 
             // Create the operation and start the background work to get the latest build information
             final BuildStatusLookupOperation op = OperationFactory.createBuildStatusLookupOperation(repositoryContext, allowPrompt);
@@ -113,10 +117,7 @@ public class StatusBarManager {
                 }
             });
             op.doWorkAsync(null);
-
-        } else {
-            // The repository hasn't been opened yet, we should get an event when it is opened
-        }
+        });
     }
 
     private static void updateBuildWidget(final Project project, final StatusBar statusBar, final BuildWidget widget, final BuildStatusLookupOperation.BuildStatusResults results) {

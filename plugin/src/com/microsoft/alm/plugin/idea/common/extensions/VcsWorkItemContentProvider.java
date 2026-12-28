@@ -8,6 +8,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vcs.changes.ui.ChangesViewContentProvider;
 import com.intellij.util.NotNullFunction;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
+import com.microsoft.alm.plugin.idea.common.services.LocalizationServiceImpl;
 import com.microsoft.alm.plugin.idea.common.ui.workitem.VcsWorkItemsController;
 import com.microsoft.alm.plugin.idea.common.utils.IdeaHelper;
 import com.microsoft.alm.plugin.idea.common.utils.VcsHelper;
@@ -43,7 +44,8 @@ public class VcsWorkItemContentProvider implements ChangesViewContentProvider {
         if (controller != null) {
             return controller.getPanel();
         } else {
-            return new JLabel(TfPluginBundle.message(TfPluginBundle.KEY_VCS_WIT_UNEXPECTED_ERRORS, t != null ? t.getMessage() : StringUtils.EMPTY),
+            return new JLabel(TfPluginBundle.message(TfPluginBundle.KEY_VCS_WIT_UNEXPECTED_ERRORS,
+                    t != null ? LocalizationServiceImpl.getInstance().getExceptionMessage(t) : StringUtils.EMPTY),
                     AllIcons.General.Warning, 0);
         }
     }

@@ -13,6 +13,7 @@ import com.microsoft.alm.plugin.external.exceptions.ToolAuthenticationException;
 import com.microsoft.alm.plugin.external.tools.TfTool;
 import com.microsoft.alm.plugin.idea.tfvc.core.TFSVcs;
 import com.microsoft.alm.plugin.idea.tfvc.core.TfvcWorkspaceLocator;
+import com.microsoft.alm.plugin.idea.tfvc.core.tfs.TFVCUtil;
 import com.microsoft.alm.plugin.idea.tfvc.ui.settings.EULADialog;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.microsoft.tfs.model.connector.TfsDetailedWorkspaceInfo;
@@ -45,10 +46,8 @@ public class TfvcRootChecker extends VcsRootChecker {
         if (fileName != null && (isVcsDir(fileName.toString()) || fileName.toString().startsWith("$")))
             return false;
 
-        for (Path component : path) {
-            if (isVcsDir(component.toString()))
-                return false;
-        }
+        if (TFVCUtil.isInServiceDirectory(pathString))
+            return false;
 
         TfvcRootCache.CachedStatus cachedStatus = myCache.get(path);
         return cachedStatus == TfvcRootCache.CachedStatus.UNKNOWN
@@ -81,6 +80,16 @@ public class TfvcRootChecker extends VcsRootChecker {
         }
 
         // Will get here only if cachedStatus == UNKNOWN.
+        try {
+            return isMappingRoot(path);
+        } catch (ToolEulaNotAcceptedException ex) {
+            // The IDE reports any exception thrown from here as an error of the plugin
+            ourLogger.info("The license agreement isn't accepted, so it's unknown whether it's a TFVC workspace: " + path);
+            return false;
+        }
+    }
+
+    private boolean isMappingRoot(@NotNull String path) {
         return Boolean.TRUE.equals(EULADialog.executeWithGuard(null, () -> {
             TfsDetailedWorkspaceInfo workspace = null;
             Path workspacePath = Paths.get(path);

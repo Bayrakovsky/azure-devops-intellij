@@ -38,6 +38,7 @@ public class TfIgnoreUtil {
     @Nullable
     public static File findNearestOrRootTfIgnore(@NotNull Collection<Workspace.Mapping> mappings, @NotNull File file) {
         List<LocalFilePath> localRoots = mappings.stream()
+                .filter(m -> !m.isCloaked()) // a cloaked folder has no local path
                 .map(m -> new LocalFilePath(m.getLocalPath(), Files.isDirectory(Paths.get(m.getLocalPath()))))
                 .collect(Collectors.toList());
         File potentialTfIgnore = null;

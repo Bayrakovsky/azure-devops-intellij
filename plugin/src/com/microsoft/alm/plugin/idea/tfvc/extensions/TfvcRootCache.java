@@ -5,7 +5,6 @@ package com.microsoft.alm.plugin.idea.tfvc.extensions;
 
 import com.google.common.collect.Maps;
 import com.intellij.openapi.diagnostic.Logger;
-import com.intellij.openapi.vcs.LocalFilePath;
 import com.microsoft.alm.plugin.idea.tfvc.core.tfs.TFVCUtil;
 import com.microsoft.tfs.model.connector.TfsWorkspaceMapping;
 import org.jetbrains.annotations.NotNull;
@@ -22,7 +21,7 @@ public class TfvcRootCache {
     private static final Logger ourLogger = Logger.getInstance(TfvcRootCache.class);
 
     private static void assertNoServiceDirectory(Path path) {
-        if (TFVCUtil.isInServiceDirectory(new LocalFilePath(path.toString(), true))) {
+        if (TFVCUtil.isInServiceDirectory(path.toString())) {
             throw new InvalidPathException(path.toString(), "Path contains TFVC service directory name");
         }
     }
@@ -119,6 +118,10 @@ public class TfvcRootCache {
     public void putMappings(@NotNull List<TfsWorkspaceMapping> mappings) {
         synchronized (myLock) {
             for (TfsWorkspaceMapping mapping : mappings) {
+                if (mapping.isCloaked()) {
+                    continue; // has no local path
+                }
+
                 Path path = Paths.get(mapping.getLocalPath().getPath());
                 assertNoServiceDirectory(path);
 
@@ -137,7 +140,7 @@ public class TfvcRootCache {
                     boolean isParent = path.startsWith(key);
                     boolean isChild = key.startsWith(path);
                     boolean isEvicted = false;
-                    if (isChild && value == CachedStatus.IS_MAPPING_ROOT || value == CachedStatus.NO_ROOT) {
+                    if (isChild && (value == CachedStatus.IS_MAPPING_ROOT || value == CachedStatus.NO_ROOT)) {
                         keysToRemove.add(key);
                         isEvicted = true;
                     }

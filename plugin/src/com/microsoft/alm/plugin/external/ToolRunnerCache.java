@@ -66,10 +66,21 @@ public class ToolRunnerCache {
 
             // If there is already one cached, then remove it and use it
             toolRunner = cache.remove(key);
+            if (toolRunner != null && !toolRunner.isRunning()) {
+                // Nobody would tell the listener that the process has ended, so the command would wait forever
+                logger.warn("getRunningToolRunner: the cached runner is not running anymore.");
+                toolRunner.dispose();
+                toolRunner = null;
+            }
+
             if (toolRunner == null) {
                 // Cache miss, so create a new one
                 logger.info("getRunningToolRunner: cache miss.");
                 toolRunner = startToolRunner(toolLocation, getStartAndWaitArguments(argumentBuilder), listener);
+                if (!toolRunner.isRunning()) {
+                    // The listener already knows the reason
+                    return toolRunner;
+                }
             } else {
                 // Cache hit, but we need to add the listener
                 toolRunner.addListener(listener);

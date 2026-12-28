@@ -146,6 +146,10 @@ public class WorkspaceController implements Observer, ActionListener {
             dialog.setLocation(model.getLocation());
         }
 
+        if (WorkspaceModel.PROP_LOAD_ERROR.equals(arg)) {
+            dialog.displayError(model.getLoadError());
+        }
+
         // Loading is special we only want to update it when it is the only thing changing
         if (arg != null && arg.equals(WorkspaceModel.PROP_LOADING)) {
             dialog.setLoading(model.isLoading());

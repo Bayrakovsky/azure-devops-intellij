@@ -59,4 +59,20 @@ public class GeneralGitHelperTest extends IdeaAbstractTest {
                     GeneralGitHelper.getLastCommitHash(mockProject, mockGitRepository, mockGitBranch));
         }
     }
+
+    @Test
+    public void testGetLastCommitHash_ReasonOfFailureIsKept() {
+        try (var gitRevisionNumberStatic = Mockito.mockStatic(GitRevisionNumber.class)) {
+            gitRevisionNumberStatic.when(
+                            () -> GitRevisionNumber.resolve(
+                                    Mockito.eq(mockProject),
+                                    Mockito.eq(mockVirtualFile),
+                                    Mockito.eq(mockBranchName)))
+                    .thenThrow(new VcsException("fatal: ambiguous argument"));
+
+            final VcsException error = Assert.assertThrows(VcsException.class,
+                    () -> GeneralGitHelper.getLastCommitHash(mockProject, mockGitRepository, mockGitBranch));
+            Assert.assertEquals("fatal: ambiguous argument", error.getMessage());
+        }
+    }
 }

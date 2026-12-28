@@ -24,6 +24,7 @@ import com.microsoft.alm.plugin.idea.common.ui.common.Observer;
 public abstract class TabControllerImpl<T extends TabModel> implements TabController, Observer, ActionListener {
     protected Tab tab;
     protected T model;
+    private final ServerEventListener serverEventListener;
 
     public TabControllerImpl(@NotNull final Tab tab, @NotNull T model, final ServerEvent[] eventFilters) {
         this.tab = tab;
@@ -42,7 +43,7 @@ public abstract class TabControllerImpl<T extends TabModel> implements TabContro
         model.loadData();
 
         // Hook up to the server changed events so that we can auto update when the server changes
-        ServerEventManager.getInstance().addListener(new ServerEventListener() {
+        serverEventListener = new ServerEventListener() {
             @Override
             public void serverChanged(final ServerEvent event, final Map<String, Object> contextMap) {
                 for (final ServerEvent filter : eventFilters) {
@@ -52,7 +53,8 @@ public abstract class TabControllerImpl<T extends TabModel> implements TabContro
                     }
                 }
             }
-        });
+        };
+        ServerEventManager.getInstance().addListener(serverEventListener);
     }
 
     /**
@@ -144,6 +146,7 @@ public abstract class TabControllerImpl<T extends TabModel> implements TabContro
     }
 
     public void dispose() {
+        ServerEventManager.getInstance().removeListener(serverEventListener);
         model.dispose();
     }
 }

@@ -35,7 +35,7 @@ Supported on Linux, macOS, and Windows.
 - Authenticate with Azure DevOps Services and on-premises TFS (including personal access tokens).
 - **Git**: create pull requests, view pull requests, create branches, import projects into Azure DevOps.
 - **TFVC**: local changes detection, check-in, rollback (undo), history, diff, rename/move tracking,
-  merge-conflict resolution, workspace management, `.tfignore` support.
+  branches, merges, conflict resolution, locks, labels, workspace management, `.tfignore` support.
 - Browse and associate **work items** with commits and check-ins.
 - Build status indication for the current branch.
 - Proxy support via the IDE-wide HTTP proxy settings.
@@ -55,8 +55,8 @@ Marketplace**, search for **Azure DevOps Community**, and install the plugin by 
 
 ## TFVC setup
 
-1. Install the [TEE CLC](https://github.com/microsoft/team-explorer-everywhere/releases) and accept
-   its EULA once (`tf eula`).
+1. Install the [TEE CLC](https://github.com/microsoft/team-explorer-everywhere/releases). The plugin
+   shows its EULA when it is needed for the first time; you can also accept it with `tf eula`.
 2. In the IDE: **Settings → Version Control → TFVC**, set the path to the `tf` executable
    (e.g. `/opt/TEE-CLC-14.135.3/tf` or `C:\TEE-CLC-14.135.3\tf.cmd`) and press **Test**.
 3. Open a directory that is mapped in a TFVC workspace — the plugin picks up the workspace mappings
@@ -74,11 +74,21 @@ The plugin zip lands in `plugin/build/distributions/`. You do not need to instal
 the build uses the Gradle toolchain mechanism and downloads JDK 21 automatically. To run a sandbox
 IDE with the plugin installed, use `./gradlew :plugin:runIde`.
 
+## Reporting problems
+
+If the IDE shows an error or a UI freeze caused by this plugin, open it in the IDE Internal Errors
+dialog (the red icon in the status bar) and click **Report to the Third-Party Plugin**: the report
+reaches the maintainer through JetBrains Marketplace. For anything else, please
+[open an issue](https://github.com/Bayrakovsky/azure-devops-intellij/issues/new?template=bug_report.md).
+
 ## Contributing
 
 Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for the project layout, build
 instructions, and code style. Notable changes are tracked in [CHANGELOG.md](CHANGELOG.md), and all
 project spaces follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+If the plugin makes your work easier, a star on GitHub is the best way to say thanks. Ideas and
+remarks are welcome in the [Discussions](https://github.com/Bayrakovsky/azure-devops-intellij/discussions).
 
 ## Security
 

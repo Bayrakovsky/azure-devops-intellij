@@ -9,6 +9,8 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Ref;
 import com.intellij.openapi.vcs.FilePath;
 import com.intellij.openapi.vcs.VcsKey;
+import com.intellij.openapi.vcs.changes.Change;
+import com.intellij.openapi.vcs.changes.ChangeListManager;
 import com.intellij.openapi.vcs.update.FileGroup;
 import com.intellij.openapi.vcs.update.SequentialUpdatesContext;
 import com.intellij.openapi.vcs.update.UpdateSession;
@@ -44,6 +46,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -95,6 +98,12 @@ public class TFSUpdateEnvironmentTest extends IdeaAbstractTest {
     @Mock
     private MockedStatic<TFVCUtil> tfvcUtilStatic;
 
+    @Mock
+    private MockedStatic<ChangeListManager> changeListManagerStatic;
+
+    @Mock
+    private ChangeListManager mockChangeListManager;
+
     @Before
     public void setUp() {
         when(mockTFSVcs.getServerContext(anyBoolean())).thenReturn(mockServerContext);
@@ -113,6 +122,8 @@ public class TFSUpdateEnvironmentTest extends IdeaAbstractTest {
                     }
                     return result;
                 });
+
+        changeListManagerStatic.when(() -> ChangeListManager.getInstance(mockProject)).thenReturn(mockChangeListManager);
 
         updateEnvironment = new TFSUpdateEnvironment(mockProject, mockTFSVcs);
     }
@@ -155,6 +166,73 @@ public class TFSUpdateEnvironmentTest extends IdeaAbstractTest {
         verifyNoMoreInteractions(mockUpdatedFiles);
         assertTrue(session.getExceptions().isEmpty());
                 tfsFileUtilStatic.verify(() -> TfsFileUtil.refreshAndInvalidate(mockProject, filePaths, false), times(1));
+    }
+
+    @Test
+    public void testUpdateDirectories_AutomaticMerge() {
+        FileGroup mergedGroup = mock(FileGroup.class);
+        when(mockUpdatedFiles.getGroupById(FileGroup.MERGED_ID)).thenReturn(mergedGroup);
+        FilePath[] filePaths = setupUpdate(new SyncResults(true, Collections.emptyList(), Collections.emptyList(),
+                Collections.emptyList(), ImmutableList.of("/path/to/merged"), Collections.emptyList()));
+
+        UpdateSession session = updateEnvironment.updateDirectories(filePaths, mockUpdatedFiles, mockProgressIndicator, mockUpdatesContext);
+
+        verify(mergedGroup).add(eq("/path/to/merged"), any(VcsKey.class), isNull());
+        assertTrue(session.getExceptions().isEmpty());
+    }
+
+    /**
+     * tf get mentions neither the unresolved conflicts of a merge nor the ones of deleted files, but the server refuses
+     * the check-in.
+     */
+    @Test
+    public void testUpdateDirectories_ConflictOfLocalChange() throws Exception {
+        FilePath[] filePaths = setupUpdate(new SyncResults());
+        setupLocalChange();
+        commandUtilsStatic.when(() -> CommandUtils.hasConflicts(mockServerContext, "/path/to/directory")).thenReturn(true);
+
+        updateEnvironment.updateDirectories(filePaths, mockUpdatedFiles, mockProgressIndicator, mockUpdatesContext);
+
+        verify(mockConflictsHandler).resolveConflicts(eq(mockProject), any(ResolveConflictHelper.class));
+    }
+
+    @Test
+    public void testUpdateDirectories_NoConflictOfLocalChange() {
+        FilePath[] filePaths = setupUpdate(new SyncResults());
+        setupLocalChange();
+
+        UpdateSession session = updateEnvironment.updateDirectories(filePaths, mockUpdatedFiles, mockProgressIndicator, mockUpdatesContext);
+
+        commandUtilsStatic.verify(() -> CommandUtils.hasConflicts(any(), any()), times(3));
+        verifyNoMoreInteractions(mockConflictsHandler);
+        assertTrue(session.getExceptions().isEmpty());
+    }
+
+    /** The files are up to date already, so this is not an error of the update. */
+    @Test
+    public void testUpdateDirectories_ConflictsOfLocalChangesUnknown() {
+        FilePath[] filePaths = setupUpdate(new SyncResults());
+        setupLocalChange();
+        commandUtilsStatic.when(() -> CommandUtils.hasConflicts(any(), any())).thenThrow(new RuntimeException("Test"));
+
+        UpdateSession session = updateEnvironment.updateDirectories(filePaths, mockUpdatedFiles, mockProgressIndicator, mockUpdatesContext);
+
+        verifyNoMoreInteractions(mockConflictsHandler);
+        assertTrue(session.getExceptions().isEmpty());
+    }
+
+    /** There can't be a conflict, so no time is wasted. */
+    @Test
+    public void testUpdateDirectories_NoLocalChanges() {
+        FilePath[] filePaths = setupUpdate(new SyncResults());
+
+        updateEnvironment.updateDirectories(filePaths, mockUpdatedFiles, mockProgressIndicator, mockUpdatesContext);
+
+        commandUtilsStatic.verify(() -> CommandUtils.hasConflicts(any(), any()), never());
+    }
+
+    private void setupLocalChange() {
+        when(mockChangeListManager.getAllChanges()).thenReturn(ImmutableList.of(mock(Change.class)));
     }
 
     private FilePath[] setupUpdate(final SyncResults syncResults) {

@@ -10,8 +10,6 @@ import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.project.Project;
 import com.microsoft.alm.plugin.authentication.AuthHelper;
 import com.microsoft.alm.plugin.context.RepositoryContext;
-import com.microsoft.alm.plugin.context.ServerContext;
-import com.microsoft.alm.plugin.context.ServerContextManager;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
 import com.microsoft.alm.plugin.idea.common.ui.workitem.WorkItemHelper;
 import com.microsoft.alm.plugin.idea.common.utils.IdeaHelper;
@@ -19,12 +17,12 @@ import com.microsoft.alm.plugin.idea.common.utils.VcsHelper;
 import com.microsoft.alm.plugin.operations.Operation;
 import com.microsoft.alm.plugin.operations.WorkItemQueriesLookupOperation;
 import com.microsoft.alm.workitemtracking.webapi.models.QueryHierarchyItem;
+import org.apache.commons.lang.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.swing.JLabel;
 import java.awt.event.ActionEvent;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 public class WorkItemQueryDropDown extends FilterDropDown {
     private static final Logger logger = LoggerFactory.getLogger(WorkItemQueryDropDown.class);
@@ -86,7 +84,6 @@ public class WorkItemQueryDropDown extends FilterDropDown {
     }
 
     private void addQueriesFromServer(final DefaultActionGroup group) {
-        final AtomicBoolean isContextFound = new AtomicBoolean(true);
         final RepositoryContext repositoryContext = VcsHelper.getRepositoryContext(project);
         WorkItemQueriesLookupOperation operation = new WorkItemQueriesLookupOperation(repositoryContext);
         operation.addListener(new Operation.Listener() {
@@ -98,16 +95,13 @@ public class WorkItemQueryDropDown extends FilterDropDown {
 
             @Override
             public void notifyLookupCompleted() {
-                logger.info("WorkItemQueriesLookupOperation completed and context found: " + isContextFound.get());
-                // only remove loading when we have actually gotten a context and made a successful call to get the queries
-                if (isContextFound.get()) {
-                    IdeaHelper.runOnUIThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            group.remove(loadingAction);
-                        }
-                    });
-                }
+                logger.info("WorkItemQueriesLookupOperation completed.");
+                IdeaHelper.runOnUIThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        group.remove(loadingAction);
+                    }
+                });
                 isLoading = false;
             }
 
@@ -119,29 +113,15 @@ public class WorkItemQueryDropDown extends FilterDropDown {
                     // Do nothing
                     logger.info("WorkItemQueriesLookupOperation was cancelled");
                 } else {
-                    final ServerContext newContext;
-                    if (wiResults.hasError() && AuthHelper.isNotAuthorizedError(wiResults.getError())) {
-                        isContextFound.set(false);
-                        //401 or 403 - token is not valid, prompt user for credentials and retry
-                        newContext = ServerContextManager.getInstance().createContextFromGitRemoteUrl(repositoryContext.getUrl(), false);
-                    } else {
-                        newContext = null;
-                    }
                     // Update table model on UI thread
                     IdeaHelper.runOnUIThread(new Runnable() {
                         @Override
                         public void run() {
                             if (wiResults.hasError()) {
                                 if (AuthHelper.isNotAuthorizedError(wiResults.getError())) {
+                                    // The tab asks the user to sign in and refreshes this list afterwards. Repeating the
+                                    // request here would send the rejected password again and may lock the account.
                                     logger.warn("WorkItemQueriesLookupOperation failed due to auth error");
-                                    if (newContext != null) {
-                                        isContextFound.set(true);
-                                        //retry loading workitems with new context and authentication info
-                                        addQueriesFromServer(group);
-                                    } else {
-                                        //user cancelled login, don't retry
-                                        logger.info("WorkItemQueriesLookupOperation was cancelled");
-                                    }
                                 } else {
                                     IdeaHelper.showErrorDialog(project, wiResults.getError());
                                 }
@@ -149,8 +129,10 @@ public class WorkItemQueryDropDown extends FilterDropDown {
 
                             // add results to the menu
                             for (final QueryHierarchyItem item : wiResults.getQueries()) {
-                                //TODO check for folder items here and handle appropriately
-                                group.add(new QueryAction(item.getName(), item.getWiql()));
+                                // Folders have no query that could be run
+                                if (StringUtils.isNotEmpty(item.getWiql())) {
+                                    group.add(new QueryAction(item.getName(), item.getWiql()));
+                                }
                             }
                         }
                     });

@@ -82,7 +82,7 @@ public class DeleteCommand extends Command<TfvcDeleteResult> {
                 continue;
 
             if (line.endsWith(":")) {
-                path = line.substring(0, line.length() - 1);
+                path = getFullPath(line.substring(0, line.length() - 1), StringUtils.EMPTY);
             } else {
                 deletedPaths.add(Paths.get(path, line));
             }

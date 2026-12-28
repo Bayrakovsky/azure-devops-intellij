@@ -7,6 +7,7 @@ import com.google.common.collect.Collections2;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.text.StringUtil;
 import com.microsoft.alm.common.utils.ArgumentHelper;
+import com.microsoft.alm.common.utils.UrlHelper;
 import com.microsoft.alm.plugin.context.ServerContext;
 import com.microsoft.alm.plugin.context.ServerContextManager;
 import git4idea.GitRemoteBranch;
@@ -17,13 +18,14 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.Serializable;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Collectors;
 
 public class TfGitHelper {
-    private static final String MASTER_BRANCH_PATTERN = "%s/master";
+    private static final List<String> DEFAULT_BRANCH_NAMES = Arrays.asList("master", "main");
 
     /**
      * Returns <code>true</code> if the specified GitRepository is a TF GitRepository (VSO or OnPrem).
@@ -35,10 +37,13 @@ public class TfGitHelper {
         return getTfGitRemote(gitRepository) != null;
     }
 
+    /**
+     * @return the web address of the repository, even if the remote uses SSH
+     */
     public static String getTfGitRemoteUrl(@NotNull final GitRepository gitRepository) {
         final GitRemote gitRemote = getTfGitRemote(gitRepository);
         if (gitRemote != null) {
-            return gitRemote.getFirstUrl();
+            return UrlHelper.getWebGitUrl(gitRemote.getFirstUrl());
         }
         return null;
     }
@@ -71,6 +76,8 @@ public class TfGitHelper {
                 || remoteUrl.contains(".azure.com/")
                 // support ssh urls of the format git@ssh.dev.azure.com:v3/org/project/repo
                 || remoteUrl.contains(".azure.com:")
+                // and the older org@vs-ssh.visualstudio.com:v3/org/project/repo
+                || remoteUrl.contains(".visualstudio.com:")
                 || remoteUrl.contains(".tfsallin.net/")
                 || remoteUrl.contains(".vsallin.net/")
                 || remoteUrl.contains(".vsts.io/")
@@ -125,9 +132,9 @@ public class TfGitHelper {
     }
 
     /**
-     * This method for now assumes the default branch name is master
+     * This method for now assumes the default branch name is master or main
      * <p/>
-     * If there is no master, return the first branch on the list or null for empty list
+     * If there is no such branch, return the first branch on the list or null for empty list
      * <p/>
      * We should get the default branch from TF if necessary, but that's a server call
      */
@@ -139,10 +146,12 @@ public class TfGitHelper {
 
         final GitRemote firstTfRemote = tfGitRemotes.iterator().next();
 
-        final String masterBranchName = String.format(MASTER_BRANCH_PATTERN, firstTfRemote.getName());
-        for (GitRemoteBranch remoteBranch : remoteBranches) {
-            if (remoteBranch.getName().equals(masterBranchName)) {
-                return remoteBranch;
+        for (final String branchName : DEFAULT_BRANCH_NAMES) {
+            final String remoteBranchName = getRemoteBranchName(firstTfRemote, branchName);
+            for (GitRemoteBranch remoteBranch : remoteBranches) {
+                if (remoteBranch.getName().equals(remoteBranchName)) {
+                    return remoteBranch;
+                }
             }
         }
 

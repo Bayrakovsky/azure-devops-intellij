@@ -19,6 +19,7 @@
 
 package com.microsoft.alm.plugin.idea.tfvc.core;
 
+import com.intellij.openapi.diagnostic.ControlFlowException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vcs.FilePath;
 import com.intellij.openapi.vcs.VcsException;
@@ -29,7 +30,8 @@ import com.intellij.openapi.vcs.rollback.RollbackProgressListener;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.microsoft.alm.plugin.context.ServerContext;
-import com.microsoft.alm.plugin.external.utils.CommandUtils;
+import com.microsoft.alm.plugin.external.models.PendingChange;
+import com.microsoft.alm.plugin.external.models.ServerStatusType;
 import com.microsoft.alm.plugin.idea.tfvc.core.tfs.TfsFileUtil;
 import com.microsoft.tfs.model.connector.TfsLocalPath;
 import com.microsoft.tfs.model.connector.TfsPath;
@@ -38,6 +40,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -74,16 +77,60 @@ public class TFSRollbackEnvironment extends DefaultRollbackEnvironment {
                                             List<? super VcsException> errors,
                                             RollbackProgressListener listener) {
         logger.info("rollbackMissingFileDeletion started");
-        for (final FilePath file : files) {
-            try {
-                // get the file from the server so it's restored locally
-                CommandUtils.forceGetFile(vcs.getServerContext(false), file.getPath());
-            } catch (final Throwable t) {
-                logger.warn("Exception hit while rolling back deleted file: " + file.getPath(), t);
-                errors.add(new VcsException(t.getMessage(), t));
+        try {
+            restoreMissingFiles(files);
+        } catch (final IOException | RuntimeException e) {
+            if (e instanceof ControlFlowException) {
+                throw (RuntimeException) e;
             }
+
+            logger.warn("Failed to restore the missing files", e);
+            errors.add(TFSVcs.convertToVcsException(e));
+        } finally {
+            // a restored directory has more items than the list contains
+            TfsFileUtil.markDirtyRecursively(project, new ArrayList<>(files));
         }
         logger.info("rollbackMissingFileDeletion ended");
+    }
+
+    private void restoreMissingFiles(final List<? extends FilePath> files) throws IOException {
+        final ServerContext context = vcs.getServerContext(true);
+        final TfvcClient client = TfvcClient.getInstance();
+        final List<PendingChange> pendingChanges = client.getStatusForFiles(
+                project,
+                context,
+                files.stream().map(FilePath::getPath).collect(Collectors.toList()));
+        if (pendingChanges == null) {
+            return; // the license agreement of the client hasn't been accepted
+        }
+
+        final List<TfsPath> changedItems = new ArrayList<>();
+        final List<TfsPath> missingItems = new ArrayList<>();
+        for (final PendingChange change : pendingChanges) {
+            final TfsLocalPath item = TfsFileUtil.createLocalPath(change.getLocalItem());
+            final boolean isDeletion = change.getChangeTypes().contains(ServerStatusType.DELETE);
+            if (change.isCandidate()) {
+                if (isDeletion) {
+                    missingItems.add(item);
+                }
+            } else if (!isDeletion && !new File(change.getLocalItem()).exists()) {
+                changedItems.add(item);
+            }
+        }
+
+        if (!changedItems.isEmpty()) {
+            client.undoLocalChanges(project, context, changedItems);
+        }
+
+        if (!missingItems.isEmpty()) {
+            // Getting the files from the server isn't enough to restore them: it returns either their latest version, or
+            // files without the directories they were in. An undone deletion returns exactly what the workspace had.
+            final List<TfsPath> items = TfsFileUtil.withoutNestedItems(missingItems);
+            final TfvcDeleteResult deleteResult = client.deleteFilesRecursively(project, context, items);
+            client.undoLocalChanges(project, context, items);
+            deleteResult.throwIfErrorMessagesAreNotEmpty();
+            deleteResult.throwIfNotFoundPathsAreNotEmpty();
+        }
     }
 
     public void rollbackModifiedWithoutCheckout(List<? extends VirtualFile> files,
@@ -158,7 +205,7 @@ public class TFSRollbackEnvironment extends DefaultRollbackEnvironment {
             TfsFileUtil.refreshAndMarkDirty(project, refresh, true);
         } catch (final Throwable e) {
             logger.warn("undoPendingChanges: Errors caught: " + e.getMessage(), e);
-            errors.add(new VcsException("Cannot undo pending changes", e));
+            errors.add(TFSVcs.convertToVcsException(e));
         }
         logger.info("undoPendingChanges ended");
     }

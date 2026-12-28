@@ -203,6 +203,23 @@ public class BuildStatusLookupOperationTest extends AbstractTest {
     }
 
     @Test
+    public void testDoWork_defaultBranchIsNotMaster() throws InterruptedException, ExecutionException, TimeoutException {
+        final TestData data = new TestData();
+        data.currentRepo.setDefaultBranch("refs/heads/main");
+        data.addBuild(3, data.currentRepo, TestData.MASTER);
+        data.addBuild(2, data.currentRepo, "refs/heads/main");
+        setupLocalTests(data.currentRepo, data.builds);
+
+        final BuildStatusLookupOperation operation = new BuildStatusLookupOperation(data.getRepositoryContext(), false);
+        data.setupListener(operation);
+        operation.doWork(null);
+
+        final BuildStatusLookupOperation.BuildStatusResults results = data.buildResults.get(1, TimeUnit.SECONDS);
+        Assert.assertEquals(1, results.getBuilds().size());
+        Assert.assertEquals(2, results.getBuilds().get(0).getBuildId());
+    }
+
+    @Test
     public void testDoWork_moreMatches() throws InterruptedException, ExecutionException, TimeoutException {
         TestData data = new TestData();
         data.addBuild(8, data.currentRepo, data.otherBranch);  // branch doesn't match

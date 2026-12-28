@@ -31,6 +31,7 @@ import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.swing.SwingUtilities;
 import javax.ws.rs.NotAuthorizedException;
 import javax.ws.rs.client.Client;
 import java.net.URI;
@@ -40,6 +41,9 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
 
 /**
  * Singleton class used to manage ServerContext objects.
@@ -52,10 +56,28 @@ public class ServerContextManager {
 
     private Map<String, ServerContext> contextMap = new HashMap<String, ServerContext>();
 
+    // The map above has one context per URL, but several open TFVC projects may belong to different team projects of one
+    // collection. Without this map they would push each other out and be validated on the server before every operation.
+    private final Map<String, ServerContext> teamProjectContexts = new HashMap<String, ServerContext>();
+
+    private final Map<String, SignIn> signIns = new ConcurrentHashMap<String, SignIn>();
+
     // The saved state is restored lazily on first getInstance() call, NOT in the constructor: restoring reads
     // IDE services (PasswordSafe etc.), and the platform forbids requesting services during class initialization
     // (Holder.<clinit> would trigger that if the constructor restored the state).
     private volatile boolean restored = false;
+
+    /**
+     * Several threads need the credentials of a server at once when a project is opened. The first of them asks the user,
+     * the others wait for the answer: the credentials cannot be found before they are checked and the context is saved.
+     */
+    private static class SignIn {
+        private final ReentrantLock lock = new ReentrantLock();
+        /** The number of the answers of the user. */
+        private volatile int answers;
+        /** The user has not entered the credentials the last time. */
+        private volatile boolean refused;
+    }
 
     private static class Holder {
         private static final ServerContextManager INSTANCE = new ServerContextManager();
@@ -126,6 +148,9 @@ public class ServerContextManager {
         if (context != null) {
             final String key = context.getKey();
             contextMap.put(key, context);
+            if (context.getTeamProjectReference() != null) {
+                teamProjectContexts.put(getTeamProjectKey(context, context.getTeamProjectReference().getName()), context);
+            }
             // Only persist PATs, not access tokens
             if (shouldBeSaved(context)) {
                 getStore().saveServerContext(context);
@@ -168,6 +193,7 @@ public class ServerContextManager {
         if (context != null) {
             getStore().forgetServerContext(key);
             contextMap.remove(key);
+            teamProjectContexts.values().removeIf(other -> key.equals(other.getKey()));
             if (StringUtils.equalsIgnoreCase(key, getLastUsedContextKey())) {
                 clearLastUsedContext();
             }
@@ -365,27 +391,10 @@ public class ServerContextManager {
         final String httpsGitRemoteUrl = UrlHelper.getHttpsGitUrlFromSshUrl(gitRemoteUrl);
 
         // Get matching context from manager
-        ServerContext context = get(httpsGitRemoteUrl);
-        if (context == null ||
-                context.getGitRepository() == null ||
-                context.getServerUri() == null ||
-                !StringUtils.equalsIgnoreCase(context.getUsableGitUrl(), httpsGitRemoteUrl)) {
-            context = null;
-        }
-
+        ServerContext context = getGitContext(httpsGitRemoteUrl);
         if (context == null) {
-            // Manager didn't have a matching context, so try to look up the auth info
-            final AuthenticationInfo authenticationInfo = getAuthenticationInfo(httpsGitRemoteUrl, prompt);
-            if (authenticationInfo != null) {
-                final ServerContext.Type type = UrlHelper.isTeamServicesUrl(httpsGitRemoteUrl) ? ServerContext.Type.VSO : ServerContext.Type.TFS;
-                final ServerContext contextToValidate = new ServerContextBuilder()
-                        .type(type).uri(httpsGitRemoteUrl).authentication(authenticationInfo).build();
-                try {
-                    context = validateServerConnection(contextToValidate);
-                } catch (TeamServicesException e) {
-                    logger.warn("Invalid server connection was found:", e);
-                }
-            }
+            context = signIn(UrlHelper.createUri(httpsGitRemoteUrl), prompt,
+                    () -> getGitContext(httpsGitRemoteUrl), () -> createGitContext(httpsGitRemoteUrl, prompt));
         }
 
         if (context != null && context.getUserId() == null) {
@@ -396,6 +405,34 @@ public class ServerContextManager {
         return context;
     }
 
+    @Nullable
+    private ServerContext getGitContext(final String httpsGitRemoteUrl) {
+        final ServerContext context = get(httpsGitRemoteUrl);
+        return context == null ||
+                context.getGitRepository() == null ||
+                context.getServerUri() == null ||
+                !StringUtils.equalsIgnoreCase(context.getUsableGitUrl(), httpsGitRemoteUrl) ? null : context;
+    }
+
+    @Nullable
+    private ServerContext createGitContext(final String httpsGitRemoteUrl, final boolean prompt) {
+        // Manager didn't have a matching context, so try to look up the auth info
+        final AuthenticationInfo authenticationInfo = getAuthenticationInfo(httpsGitRemoteUrl, prompt);
+        if (authenticationInfo == null) {
+            return null;
+        }
+
+        final ServerContext.Type type = UrlHelper.isTeamServicesUrl(httpsGitRemoteUrl) ? ServerContext.Type.VSO : ServerContext.Type.TFS;
+        final ServerContext contextToValidate = new ServerContextBuilder()
+                .type(type).uri(httpsGitRemoteUrl).authentication(authenticationInfo).build();
+        try {
+            return validateServerConnection(contextToValidate);
+        } catch (TeamServicesException e) {
+            logger.warn("Invalid server connection was found:", e);
+            return null;
+        }
+    }
+
     public ServerContext createContextFromTfvcServerUrl(
             @NotNull URI tfvcServerUrl,
             String teamProjectName,
@@ -403,51 +440,13 @@ public class ServerContextManager {
         String tfvcServerUrlString = tfvcServerUrl.toString();
 
         // Get matching context from manager
-        ServerContext context = get(tfvcServerUrlString);
+        ServerContext context = getTeamProjectContext(tfvcServerUrlString, teamProjectName);
         logger.info("createContextFromTfvcServerUrl context exists: " + (context != null));
-        if (context == null || context.getServerUri() == null ||
-                context.getAuthenticationInfo() == null ||
-                context.getTeamProjectCollectionReference() == null ||
-                context.getTeamProjectCollectionReference().getName() == null ||
-                context.getTeamProjectReference() == null ||
-                context.getTeamProjectReference().getId() == null ||
-                !StringUtils.equalsIgnoreCase(context.getTeamProjectReference().getName(), teamProjectName)) {
-            context = null;
-            logger.info("createContextFromTfvcServerUrl context fully populated: " + (context != null));
-        }
 
         if (context == null) {
-            // Manager didn't have a matching context, so try to look up the auth info
-            final AuthenticationInfo authenticationInfo = getAuthenticationInfo(tfvcServerUrl, prompt);
-            if (authenticationInfo != null) {
-                final ServerContext.Type type = UrlHelper.isTeamServicesUrl(tfvcServerUrlString)
-                        ? ServerContext.Type.VSO
-                        : ServerContext.Type.TFS;
-
-                final ServerContext contextToValidate = new ServerContextBuilder()
-                        .type(type).uri(tfvcServerUrl).authentication(authenticationInfo)
-                        .teamProject(teamProjectName).build();
-                logger.info("type = " + type + ", uri = " + tfvcServerUrl + ", projectName = " + teamProjectName);
-                try {
-                    context = validateServerConnection(contextToValidate);
-                } catch (NotAuthorizedException e) {
-                    logger.warn("createContextFromTfvcServerUrl: NotAuthorizedException occurred");
-                    if (prompt) {
-                        // refreshing creds
-                        logger.info("createContextFromTfvcServerUrl: refreshing creds");
-                        updateAuthenticationInfo(tfvcServerUrlString);
-                        final AuthenticationInfo authenticationInfoRefreshed = getAuthenticationInfo(tfvcServerUrl, prompt);
-                        final ServerContext contextToValidateRefreshed = new ServerContextBuilder()
-                                .type(type).uri(tfvcServerUrl).authentication(authenticationInfoRefreshed)
-                                .teamProject(teamProjectName).build();
-                        context = validateServerConnection(contextToValidateRefreshed);
-                    } else {
-                        logger.info("createContextFromTfvcServerUrl: Stale creds detected but feature does not allow prompting for refresh");
-                    }
-                }
-            } else {
-                logger.warn("createContextFromTfvcServerUrl: authentication info returned null");
-            }
+            context = signIn(tfvcServerUrl, prompt,
+                    () -> getTeamProjectContext(tfvcServerUrlString, teamProjectName),
+                    () -> createTfvcContext(tfvcServerUrl, teamProjectName, prompt));
         }
 
         if (context != null && context.getUserId() == null) {
@@ -456,6 +455,149 @@ public class ServerContextManager {
         }
 
         return context;
+    }
+
+    @Nullable
+    private ServerContext createTfvcContext(final URI tfvcServerUrl, final String teamProjectName, final boolean prompt) {
+        // Manager didn't have a matching context, so try to look up the auth info
+        final AuthenticationInfo authenticationInfo = getAuthenticationInfo(tfvcServerUrl, prompt);
+        if (authenticationInfo == null) {
+            logger.warn("createContextFromTfvcServerUrl: authentication info returned null");
+            return null;
+        }
+
+        final String tfvcServerUrlString = tfvcServerUrl.toString();
+        final ServerContext.Type type = UrlHelper.isTeamServicesUrl(tfvcServerUrlString)
+                ? ServerContext.Type.VSO
+                : ServerContext.Type.TFS;
+
+        final ServerContext contextToValidate = new ServerContextBuilder()
+                .type(type).uri(tfvcServerUrl).authentication(authenticationInfo)
+                .teamProject(teamProjectName).build();
+        logger.info("type = " + type + ", uri = " + tfvcServerUrl + ", projectName = " + teamProjectName);
+        try {
+            return validateServerConnection(contextToValidate);
+        } catch (NotAuthorizedException e) {
+            logger.warn("createContextFromTfvcServerUrl: NotAuthorizedException occurred");
+            if (!prompt) {
+                logger.info("createContextFromTfvcServerUrl: Stale creds detected but feature does not allow prompting for refresh");
+                return null;
+            }
+
+            // refreshing creds
+            logger.info("createContextFromTfvcServerUrl: refreshing creds");
+            final SignIn signIn = getSignIn(tfvcServerUrl);
+            final int answers = signIn.answers;
+            updateAuthenticationInfo(tfvcServerUrlString);
+            final boolean refused = answers != signIn.answers && signIn.refused;
+            final AuthenticationInfo authenticationInfoRefreshed = refused ? null : getAuthenticationInfo(tfvcServerUrl, true);
+            return authenticationInfoRefreshed == null ? null : validateServerConnection(new ServerContextBuilder()
+                    .type(type).uri(tfvcServerUrl).authentication(authenticationInfoRefreshed)
+                    .teamProject(teamProjectName).build());
+        }
+    }
+
+    private SignIn getSignIn(final URI serverUri) {
+        // The address of a server may be entered without a scheme, then the URI has no authority
+        final String account = StringUtils.defaultString(StringUtils.lowerCase(UrlHelper.getServerAccountKey(serverUri)));
+        return signIns.computeIfAbsent(account, key -> new SignIn());
+    }
+
+    /**
+     * @return false on the UI thread if another thread is asking the user: that thread needs the UI thread to show the window
+     */
+    private static boolean lock(final SignIn signIn) {
+        if (SwingUtilities.isEventDispatchThread()) {
+            return signIn.lock.tryLock();
+        }
+
+        signIn.lock.lock();
+        return true;
+    }
+
+    /**
+     * Makes sure that the user is asked for the credentials of a server only once, even if several threads need them.
+     *
+     * @param known   returns what another thread may have found out in the meantime, or null
+     * @param request may ask the user
+     */
+    @Nullable
+    private <T> T signIn(final URI serverUri, final boolean prompt, final Supplier<T> known, final Supplier<T> request) {
+        if (!prompt) {
+            return request.get();
+        }
+
+        final SignIn signIn = getSignIn(serverUri);
+        final int answers = signIn.answers;
+        if (!lock(signIn)) {
+            return known.get();
+        }
+
+        try {
+            final T result = known.get();
+            final boolean hasJustRefused = answers != signIn.answers && signIn.refused;
+            return result != null || hasJustRefused ? result : request.get();
+        } finally {
+            signIn.lock.unlock();
+        }
+    }
+
+    /**
+     * Has to be called with the lock of the sign-in.
+     */
+    @Nullable
+    private AuthenticationInfo askForCredentials(final URI serverUri, final String url) {
+        if (SwingUtilities.isEventDispatchThread()) {
+            // The window is requested by another thread, so both threads would wait for each other
+            logger.warn("The user cannot be asked for the credentials from the UI thread: " + url);
+            return null;
+        }
+
+        logger.info("Prompting for credentials");
+        final AuthenticationInfo authenticationInfo =
+                AuthHelper.getAuthenticationInfoSynchronously(getAuthenticationProvider(url), url);
+        final SignIn signIn = getSignIn(serverUri);
+        signIn.refused = authenticationInfo == null;
+        signIn.answers++;
+        return authenticationInfo;
+    }
+
+    @Nullable
+    private synchronized ServerContext getTeamProjectContext(final String collectionUrl, final String teamProjectName) {
+        final ServerContext current = get(collectionUrl);
+        if (current == null || isTeamProjectContext(current, teamProjectName)) {
+            return current;
+        }
+
+        final ServerContext other = teamProjectContexts.get(getTeamProjectKey(current, teamProjectName));
+        return other != null && isTeamProjectContext(other, teamProjectName) && haveSameCredentials(current, other) ? other : null;
+    }
+
+    private static String getTeamProjectKey(final ServerContext context, final String teamProjectName) {
+        return context.getKey() + '\n' + StringUtils.lowerCase(teamProjectName);
+    }
+
+    private static boolean haveSameCredentials(final ServerContext context1, final ServerContext context2) {
+        final AuthenticationInfo info1 = context1.getAuthenticationInfo();
+        final AuthenticationInfo info2 = context2.getAuthenticationInfo();
+        return info1 != null && info2 != null
+                && StringUtils.equals(info1.getUserName(), info2.getUserName())
+                && StringUtils.equals(info1.getPassword(), info2.getPassword());
+    }
+
+    private static boolean isTeamProjectContext(final ServerContext context, final String teamProjectName) {
+        if (context.getServerUri() == null ||
+                context.getAuthenticationInfo() == null ||
+                context.getTeamProjectCollectionReference() == null ||
+                context.getTeamProjectCollectionReference().getName() == null) {
+            return false;
+        }
+
+        // The project folder does not belong to one team project if the workspace maps the whole collection
+        return StringUtils.isEmpty(teamProjectName) ||
+                context.getTeamProjectReference() != null &&
+                        context.getTeamProjectReference().getId() != null &&
+                        StringUtils.equalsIgnoreCase(context.getTeamProjectReference().getName(), teamProjectName);
     }
 
     /**
@@ -498,28 +640,27 @@ public class ServerContextManager {
      * If the auth info cannot be found and the prompt flag is true, the user will be prompted.
      */
     public AuthenticationInfo getAuthenticationInfo(URI serverUri, final boolean prompt) {
-        AuthenticationInfo authenticationInfo = null;
+        final AuthenticationInfo authenticationInfo = findAuthenticationInfo(serverUri);
 
+        // If the auth info wasn't found and we are ok to prompt, then prompt
+        return authenticationInfo != null || !prompt
+                ? authenticationInfo
+                : signIn(serverUri, true, () -> findAuthenticationInfo(serverUri), () -> askForCredentials(serverUri, serverUri.toString()));
+    }
+
+    @Nullable
+    private AuthenticationInfo findAuthenticationInfo(final URI serverUri) {
         // For now I will just do a linear search for an appropriate context info to copy the auth info from.
         // Skip contexts that have no auth info so a null-auth sibling for the same account does not shadow a
         // usable one (and does not leave us with null when a prompt would otherwise be possible).
         for (final ServerContext context : getAllServerContexts()) {
             if (UrlHelper.haveSameAccount(serverUri, context.getUri()) && context.getAuthenticationInfo() != null) {
                 logger.info("AuthenticatedInfo found for url " + serverUri);
-                authenticationInfo = context.getAuthenticationInfo();
-                break;
+                return context.getAuthenticationInfo();
             }
         }
 
-        // If the auth info wasn't found and we are ok to prompt, then prompt
-        if (authenticationInfo == null && prompt) {
-            logger.info("Prompting for credentials");
-            String uriString = serverUri.toString();
-            final AuthenticationProvider authenticationProvider = getAuthenticationProvider(uriString);
-            authenticationInfo = AuthHelper.getAuthenticationInfoSynchronously(authenticationProvider, uriString);
-        }
-
-        return authenticationInfo;
+        return null;
     }
 
     /**
@@ -618,15 +759,38 @@ public class ServerContextManager {
 
     /**
      * Updates all contexts with matching authority in URI with new authentication info, will prompt the user
-     * Has to be called on a background thread, will hang if called on UI thread
+     * Has to be called on a background thread, does nothing on the UI thread
      *
      * @param remoteUrl
      */
     public ServerContext updateAuthenticationInfo(final String remoteUrl) {
         logger.info("Updating auth info for url " + remoteUrl);
+        if (SwingUtilities.isEventDispatchThread()) {
+            logger.warn("The auth info cannot be updated on the UI thread");
+            return null;
+        }
+
+        final URI remoteUri = UrlHelper.createUri(remoteUrl);
+        final SignIn signIn = getSignIn(remoteUri);
+        final int answers = signIn.answers;
+        signIn.lock.lock();
+        try {
+            if (answers != signIn.answers) {
+                // Another thread has asked the user for the same credentials in the meantime
+                final ServerContext context = get(remoteUrl);
+                return context == null || context.getAuthenticationInfo() == null ? null : context;
+            }
+
+            return replaceAuthenticationInfo(remoteUrl, remoteUri);
+        } finally {
+            signIn.lock.unlock();
+        }
+    }
+
+    @Nullable
+    private ServerContext replaceAuthenticationInfo(final String remoteUrl, final URI remoteUri) {
         AuthenticationInfo newAuthenticationInfo = null;
         boolean promptUser = true;
-        final URI remoteUri = UrlHelper.createUri(remoteUrl);
         ServerContext matchingContext = null;
 
         //Linear search through all contexts to find the ones with same authority as remoteUrl
@@ -643,7 +807,7 @@ public class ServerContextManager {
                     //prompt user
                     final AuthenticationProvider authenticationProvider = getAuthenticationProvider(remoteUrl);
                     authenticationProvider.clearAuthenticationDetails(context.getServerUri().toString());
-                    newAuthenticationInfo = AuthHelper.getAuthenticationInfoSynchronously(authenticationProvider, remoteUrl);
+                    newAuthenticationInfo = askForCredentials(remoteUri, remoteUrl);
                     promptUser = false;
                 }
 
@@ -688,7 +852,6 @@ public class ServerContextManager {
     protected static class Validator implements UrlHelper.ParseResultValidator {
         private final static String TFVC_BRANCHES_URL_PATH = "/_apis/tfvc/branches";
         private final static String REPO_INFO_URL_PATH = "/vsts/info";
-        private final static int PROJECTS_PAGE_SIZE = 100;
         private String serverUrl;
         private final ServerContext context;
         private GitRepository repository;
@@ -755,19 +918,9 @@ public class ServerContextManager {
                 logger.warn("getProjectFromServer: direct lookup of team project '{}' failed, searching the project list", teamProjectName, t);
             }
 
-            // The server returns only the first 100 projects unless asked for more, so walk through all the pages
-            for (int skip = 0; ; skip += PROJECTS_PAGE_SIZE) {
-                final List<TeamProjectReference> page = client.getProjects(null, PROJECTS_PAGE_SIZE, skip);
-                if (page == null) {
-                    break;
-                }
-                for (TeamProjectReference ref : page) {
-                    if (StringUtils.equalsIgnoreCase(ref.getName(), teamProjectName)) {
-                        return ref;
-                    }
-                }
-                if (page.size() < PROJECTS_PAGE_SIZE) {
-                    break;
+            for (final TeamProjectReference ref : TeamProjects.getAll(client)) {
+                if (StringUtils.equalsIgnoreCase(ref.getName(), teamProjectName)) {
+                    return ref;
                 }
             }
 

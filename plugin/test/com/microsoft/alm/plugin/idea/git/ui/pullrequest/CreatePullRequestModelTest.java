@@ -128,6 +128,21 @@ public class CreatePullRequestModelTest extends IdeaAbstractTest {
     }
 
     @Test
+    public void pullRequestIsCreatedInTheRepositoryOfTheTargetBranch() {
+        final String url = "git@ssh.dev.azure.com:v3/org/project/fork";
+        final GitRemote fork = new GitRemote("fork", Collections.singletonList(url), Collections.singletonList(url),
+                Collections.emptyList(), Collections.emptyList());
+        when(gitRepositoryMock.getRemotes()).thenReturn(Arrays.asList(tfsRemote, fork));
+        final GitRemoteBranch forkBranch = PRGitObjectMockHelper.createRemoteBranch("fork/main", fork);
+        final GitRemoteBranch originBranch = PRGitObjectMockHelper.createRemoteBranch("origin/main", tfsRemote);
+        mockGitRepoBranches(currentBranch, forkBranch, originBranch);
+        underTest = new CreatePullRequestModel(projectMock, gitRepositoryMock);
+
+        assertEquals("https://dev.azure.com/org/project/_git/fork", underTest.getTargetRepositoryUrl(forkBranch));
+        assertEquals(tfsRemote.getFirstUrl(), underTest.getTargetRepositoryUrl(originBranch));
+    }
+
+    @Test
     public void targetDropDownOnlyShowsTfRemoteBranches() {
         GitRemoteBranch first = PRGitObjectMockHelper.createRemoteBranch("origin/test1", tfsRemote);
         GitRemoteBranch second = PRGitObjectMockHelper.createRemoteBranch("origin/test2", tfsRemote);

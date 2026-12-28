@@ -15,6 +15,7 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 
 public class TfsAuthenticationProviderTest extends AbstractTest {
     @After
@@ -80,6 +81,31 @@ public class TfsAuthenticationProviderTest extends AbstractTest {
             Assert.fail(e.getMessage());
         } catch (ExecutionException e) {
             Assert.fail(e.getMessage());
+        }
+    }
+
+    @Test
+    public void authenticate_promptIsBroken() throws Exception {
+        final String serverUrl = "http://authenticate_promptIsBroken/path";
+        final MockCredentialsPrompt prompt = (MockCredentialsPrompt) PluginServiceProvider.getInstance().getCredentialsPrompt();
+        final SettableFuture<Throwable> futureError = SettableFuture.create();
+        prompt.setBrokenPromptServerUrl(serverUrl);
+        try {
+            TfsAuthenticationProvider.getInstance().authenticateAsync(serverUrl, new AuthenticationListener() {
+                @Override
+                public void authenticating() {
+                }
+
+                @Override
+                public void authenticated(final AuthenticationInfo authenticationInfo, final Throwable throwable) {
+                    futureError.set(throwable);
+                }
+            });
+
+            // Somebody waits for the listener, so it has to be called even if the sign-in breaks
+            Assert.assertEquals(IllegalStateException.class, futureError.get(10, TimeUnit.SECONDS).getClass());
+        } finally {
+            prompt.setBrokenPromptServerUrl(null);
         }
     }
 

@@ -26,7 +26,7 @@ jobs:
         run: ./gradlew :plugin:buildPlugin :plugin:checkstyleMain
 
       - name: Run unit tests
-        run: ./gradlew :plugin:unitTest
+        run: ./gradlew :plugin:unitTest :client:backend:test
 
       - name: Run platform tests
         run: ./gradlew :plugin:test

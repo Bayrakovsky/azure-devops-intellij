@@ -21,6 +21,7 @@ import com.microsoft.alm.plugin.idea.common.ui.common.AbstractModel;
 import com.microsoft.alm.plugin.idea.common.ui.common.treetable.ContentProvider;
 import com.microsoft.alm.plugin.idea.common.utils.IdeaHelper;
 import com.microsoft.alm.plugin.idea.common.utils.VcsHelper;
+import com.microsoft.alm.plugin.idea.tfvc.core.TFSVcs;
 import com.microsoft.alm.plugin.idea.tfvc.ui.ProxySettingsDialog;
 import com.microsoft.alm.plugin.idea.tfvc.ui.workspace.WorkspaceController;
 import org.apache.commons.lang.StringUtils;
@@ -97,7 +98,7 @@ public class ManageWorkspacesModel extends AbstractModel {
                         selectedServer.getName()));
             }
         } catch (RuntimeException e) {
-            throw new VcsException(e);
+            throw TFSVcs.convertToVcsException(e);
         }
     }
 
@@ -146,7 +147,7 @@ public class ManageWorkspacesModel extends AbstractModel {
                         selectedWorkspace.getName())));
             }
         } catch (RuntimeException e) {
-            throw new VcsException(e);
+            throw TFSVcs.convertToVcsException(e);
         }
     }
 
@@ -209,7 +210,7 @@ public class ManageWorkspacesModel extends AbstractModel {
                         selectedWorkspace.getName())));
             }
         } catch (RuntimeException e) {
-            throw new VcsException(e);
+            throw TFSVcs.convertToVcsException(e);
         }
     }
 
@@ -250,12 +251,33 @@ public class ManageWorkspacesModel extends AbstractModel {
     }
 
     /**
+     * Runs the tool under a progress bar, because the tree asks for its content on the UI thread.
+     */
+    private List<Server> loadServers() {
+        try {
+            return ProgressManager.getInstance().runProcessWithProgressSynchronously(
+                    (ThrowableComputable<List<Server>, VcsException>) () -> {
+                        try {
+                            // pass no context so that all servers saved in the cache are found
+                            return CommandUtils.getAllWorkspaces(null);
+                        } catch (RuntimeException e) {
+                            throw TFSVcs.convertToVcsException(e);
+                        }
+                    }, TfPluginBundle.message(TfPluginBundle.KEY_TFVC_MANAGE_WORKSPACES_LOAD_MSG), false, project);
+        } catch (VcsException e) {
+            logger.warn("Exception while loading the list of workspaces", e);
+            Messages.showErrorDialog(project, e.getMessage(),
+                    TfPluginBundle.message(TfPluginBundle.KEY_TFVC_MANAGE_WORKSPACES_LOAD_ERROR_TITLE));
+            return Collections.emptyList();
+        }
+    }
+
+    /**
      * The tree content provider that populates the tree's servers and workspaces
      */
     protected class ServerWorkspaceContentProvider implements ContentProvider<Object> {
         public Collection<?> getRoots() {
-            // pass no context so that all servers saved in the cache are found
-            final List<Server> servers = new ArrayList<Server>(CommandUtils.getAllWorkspaces(null));
+            final List<Server> servers = new ArrayList<Server>(loadServers());
             Collections.sort(servers, new Comparator<Server>() {
                 public int compare(final Server s1, final Server s2) {
                     return s1.getName().compareTo(s2.getName());

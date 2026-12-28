@@ -54,7 +54,7 @@ jobs:
         run: ./gradlew :plugin:buildPlugin -PbuildNumber=${{ steps.version.outputs.version }}
 
       - name: Run unit tests
-        run: ./gradlew :plugin:unitTest -PbuildNumber=${{ steps.version.outputs.version }}
+        run: ./gradlew :plugin:unitTest :client:backend:test -PbuildNumber=${{ steps.version.outputs.version }}
 
       - name: Run platform tests
         run: ./gradlew :plugin:test -PbuildNumber=${{ steps.version.outputs.version }}

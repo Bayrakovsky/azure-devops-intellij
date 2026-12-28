@@ -80,6 +80,7 @@ public class LockAction extends MultipleItemAction<ExtendedItemInfo> {
                 if (ex.getExitCode() == LockCommand.LOCK_FAILED_EXIT_CODE) {
                     throw new LockFailedException();
                 }
+                throw ex;
             }
         }, title);
 

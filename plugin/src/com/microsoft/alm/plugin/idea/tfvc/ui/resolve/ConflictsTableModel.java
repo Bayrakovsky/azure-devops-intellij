@@ -54,6 +54,8 @@ public class ConflictsTableModel extends AbstractTableModel {
                         return TfPluginBundle.message(TfPluginBundle.KEY_TFVC_CONFLICT_COLUMN_TYPE_DELETE);
                     case DELETE_TARGET:
                         return TfPluginBundle.message(TfPluginBundle.KEY_TFVC_CONFLICT_COLUMN_TYPE_DELETE_TARGET);
+                    case WRITABLE:
+                        return TfPluginBundle.message(TfPluginBundle.KEY_TFVC_CONFLICT_COLUMN_TYPE_WRITABLE);
                     case RESOLVED:
                         return TfPluginBundle.message(TfPluginBundle.KEY_TFVC_CONFLICT_COLUMN_TYPE_RESOLVED);
                 }

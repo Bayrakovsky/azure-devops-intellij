@@ -39,5 +39,12 @@ credentials/personal access tokens by the plugin, and this repository's GitHub A
 - The plugin stores credentials via the IDE's PasswordSafe / native keychain.
 - The plugin launches two local helper processes: the user-configured `tf` executable and the
   bundled backend JVM.
+- Error reports: the plugin registers JetBrains' Marketplace error handler. When the plugin causes
+  an IDE error or a UI freeze, the user can send a report from the IDE Internal Errors dialog
+  ("Report to the Third-Party Plugin"); nothing is sent without that confirmation unless the user
+  enabled automatic error reporting in the IDE. A report contains the stack trace (thread dumps for
+  freezes), IDE, OS and plugin versions, and the user's optional comment. It goes to JetBrains and
+  is visible to the plugin maintainer on JetBrains Marketplace. Error messages can include local
+  paths or server URLs, so review a report before sending it.
 - Releases are published on GitHub Releases (the plugin zip plus SHA-256 checksums) and on JetBrains
   Marketplace; the Marketplace build is signed by the release workflow.

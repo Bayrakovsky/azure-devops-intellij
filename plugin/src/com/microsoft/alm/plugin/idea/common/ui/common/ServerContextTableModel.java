@@ -132,11 +132,14 @@ public class ServerContextTableModel extends AbstractTableModel {
         return selectedIndex;
     }
 
+    /**
+     * @return indexes of the selected rows in the model. They differ from the visible ones if the user has sorted the table.
+     */
     public List<Integer> getSelectedIndices() {
         final List<Integer> indices = new ArrayList<Integer>(this.getRowCount());
         for (int i = 0; i < this.getRowCount(); i++) {
             if (getSelectionModel().isSelectedIndex(i)) {
-                indices.add(i);
+                indices.add(getSelectionConverter().convertRowIndexToModel(i));
             }
         }
         return indices;
@@ -223,8 +226,9 @@ public class ServerContextTableModel extends AbstractTableModel {
                 if (serverContext.getGitRepository() != null) {
                     return serverContext.getGitRepository().getName();
                 } else {
+                    // There's no team project if the workspace is mapped to the root of the collection
                     final TeamProjectReference teamProject = serverContext.getTeamProjectReference();
-                    return (teamProject != null) ? VcsHelper.TFVC_ROOT + teamProject.getName() : "";
+                    return (teamProject != null) ? VcsHelper.TFVC_ROOT + teamProject.getName() : VcsHelper.TFVC_ROOT;
                 }
             }
             case USER_NAME: {

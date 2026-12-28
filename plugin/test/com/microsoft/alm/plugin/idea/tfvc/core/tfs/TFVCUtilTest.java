@@ -106,6 +106,49 @@ public class TFVCUtilTest {
         assertTrue(TFVCUtil.isInServiceDirectory(new LocalFilePath("/tmp/$tf/xxx", true)));
         assertTrue(TFVCUtil.isInServiceDirectory(new LocalFilePath("/tmp/.tf/xxx", true)));
         assertTrue(TFVCUtil.isInServiceDirectory(new LocalFilePath("/tmp/.tf", false)));
+        assertTrue(TFVCUtil.isInServiceDirectory(new LocalFilePath("/tmp/.tf1/xxx", false)));
+        assertTrue(TFVCUtil.isInServiceDirectory(new LocalFilePath("/tmp/$TF15/xxx", false)));
+    }
+
+    @Test
+    public void filesWithTfInTheirNamesAreNotInServiceDirectory() {
+        for (String path : Arrays.asList(
+                "/tmp/localPath/.tfignore",
+                "/tmp/localPath/infrastructure/main.tf",
+                "/tmp/localPath/infrastructure/production.tfvars",
+                "/tmp/localPath/Company.Tfs.Client/Class1.cs",
+                "/tmp/localPath/.tfs/1.txt",
+                "/tmp/localPath/.tf16/1.txt")) {
+            FilePath filePath = new LocalFilePath(path, false);
+            assertFalse(path, TFVCUtil.isInServiceDirectory(filePath));
+            assertThat(
+                    TFVCUtil.filterValidTFVCPaths(mockProject, Collections.singletonList(filePath)),
+                    is(Collections.singletonList(path)));
+        }
+    }
+
+    @Test
+    public void cloakedMappingContainsNoLocalFiles() {
+        Workspace workspaceWithCloakedFolder = new Workspace(
+                "server",
+                "name",
+                "computer",
+                "owner",
+                "comment",
+                Arrays.asList(
+                        new Workspace.Mapping("$/project/archive", "", true),
+                        new Workspace.Mapping("$/project", "/tmp/localPath", false)));
+        tfvcWorkspaceLocatorStatic.when(() -> TfvcWorkspaceLocator.getPartialWorkspace(mockProject, false))
+                .thenReturn(workspaceWithCloakedFolder);
+
+        FilePath mapped = new LocalFilePath("/tmp/localPath/1.txt", false);
+        FilePath notMapped = new LocalFilePath("/tmp/other/1.txt", false);
+
+        assertTrue(TFVCUtil.isFileUnderTFVCMapping(mockProject, mapped));
+        assertFalse(TFVCUtil.isFileUnderTFVCMapping(mockProject, notMapped));
+        assertThat(
+                TFVCUtil.filterValidTFVCPaths(mockProject, Arrays.asList(notMapped, mapped)),
+                is(Collections.singletonList(mapped.getPath())));
     }
 
     @Test

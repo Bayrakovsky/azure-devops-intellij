@@ -5,6 +5,7 @@ package com.microsoft.alm.plugin.idea.tfvc.core;
 
 import com.google.common.collect.ImmutableList;
 import com.intellij.openapi.components.ServiceManager;
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vcs.FilePath;
 import com.intellij.openapi.vcs.VcsShowConfirmationOption;
@@ -19,6 +20,7 @@ import com.microsoft.alm.plugin.idea.IdeaAbstractTest;
 import com.microsoft.alm.plugin.idea.common.utils.VcsHelper;
 import com.microsoft.alm.plugin.idea.tfvc.core.tfs.TFVCUtil;
 import com.microsoft.alm.plugin.idea.tfvc.core.tfs.VersionControlPath;
+import com.microsoft.tfs.model.connector.TfvcRenameResult;
 import org.jetbrains.annotations.Nullable;
 import org.junit.Before;
 import org.junit.Test;
@@ -34,6 +36,7 @@ import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -132,6 +135,8 @@ public class TFSFileSystemListenerTest extends IdeaAbstractTest {
                 () -> CommandUtils.deleteFiles(
                         any(), anyList(), any(), any(Boolean.class)))
                 .thenReturn(new TfvcDeleteResult());
+        commandUtilsStatic.when(() -> CommandUtils.renameFile(any(), any(), any()))
+                .thenReturn(new TfvcRenameResult(true, false, Collections.emptyList()));
 
         FilePath mockFilePath = mock(FilePath.class);
         versionControlPathStatic.when(() -> VersionControlPath.getFilePath(CURRENT_FILE_PATH, false))
@@ -208,6 +213,56 @@ public class TFSFileSystemListenerTest extends IdeaAbstractTest {
 
         assertTrue(result);
                 commandUtilsStatic.verify(() -> CommandUtils.renameFile(eq(mockServerContext), eq(CURRENT_FILE_PATH), eq(NEW_FILE_PATH)), times(1));
+    }
+
+    @Test
+    public void ignoredFileIsRenamedByTheIde() throws Exception {
+        // TFVC says nothing about the files it ignores until it is asked to rename one of them
+        when(CommandUtils.getStatusForFiles(mockProject, mockServerContext, ImmutableList.of(CURRENT_FILE_PATH)))
+                .thenReturn(Collections.EMPTY_LIST);
+        when(CommandUtils.renameFile(mockServerContext, CURRENT_FILE_PATH, NEW_FILE_PATH))
+                .thenReturn(new TfvcRenameResult(false, true, Collections.emptyList()));
+
+        assertFalse(tfsFileSystemListener.rename(mockVirtualFile, NEW_FILE_NAME));
+    }
+
+    @Test
+    public void failedRenameShowsTheReasonGivenByTfvc() {
+        when(CommandUtils.getStatusForFiles(mockProject, mockServerContext, ImmutableList.of(CURRENT_FILE_PATH)))
+                .thenReturn(Collections.EMPTY_LIST);
+        when(CommandUtils.renameFile(mockServerContext, CURRENT_FILE_PATH, NEW_FILE_PATH))
+                .thenReturn(new TfvcRenameResult(
+                        false,
+                        false,
+                        Collections.singletonList("TF10141: No files checked in: resolve the conflicts and try again.")));
+
+        final IOException error = assertThrows(
+                IOException.class,
+                () -> tfsFileSystemListener.rename(mockVirtualFile, NEW_FILE_NAME));
+
+        assertTrue(error.getMessage(), error.getMessage().contains("TF10141"));
+    }
+
+    @Test
+    public void failureOfTheClientIsShownAsTheReasonOfTheFailedRename() {
+        when(CommandUtils.getStatusForFiles(mockProject, mockServerContext, ImmutableList.of(CURRENT_FILE_PATH)))
+                .thenThrow(new RuntimeException("TF400324: The server is not available."));
+
+        final IOException error = assertThrows(
+                IOException.class,
+                () -> tfsFileSystemListener.rename(mockVirtualFile, NEW_FILE_NAME));
+
+        assertTrue(error.getMessage(), error.getMessage().endsWith("TF400324: The server is not available."));
+    }
+
+    @Test
+    public void cancellationOfTheRenameIsNotAnError() {
+        when(CommandUtils.getStatusForFiles(mockProject, mockServerContext, ImmutableList.of(CURRENT_FILE_PATH)))
+                .thenThrow(new ProcessCanceledException());
+
+        assertThrows(
+                ProcessCanceledException.class,
+                () -> tfsFileSystemListener.rename(mockVirtualFile, NEW_FILE_NAME));
     }
 
     @Test
@@ -359,6 +414,26 @@ public class TFSFileSystemListenerTest extends IdeaAbstractTest {
 
     @Test
     public void testDelete_FileEdit() throws Exception {
+        when(mockPendingChange.isCandidate()).thenReturn(false);
+        when(mockPendingChange.getChangeTypes()).thenReturn(ImmutableList.of(ServerStatusType.EDIT));
+        when(CommandUtils.getStatusForFiles(mockProject, mockServerContext, ImmutableList.of(CURRENT_FILE_PATH)))
+                .thenReturn(ImmutableList.of(mockPendingChange));
+
+        boolean result = tfsFileSystemListener.delete(mockVirtualFile);
+
+        assertTrue(result);
+        verifyUndoCmd(CURRENT_FILE_PATH);
+        verifyDeleteCmd(CURRENT_FILE_PATH);
+    }
+
+    /**
+     * After its changes are undone, the file is still located in the renamed directory, so TFVC no longer knows its
+     * old server path.
+     */
+    @Test
+    public void editedFileInRenamedDirectoryIsDeletedByItsCurrentPath() throws Exception {
+        when(mockPendingChange.getServerItem()).thenReturn("$/server/newDirectory/file.txt");
+        when(mockPendingChange.getSourceItem()).thenReturn("$/server/oldDirectory/file.txt");
         when(mockPendingChange.isCandidate()).thenReturn(false);
         when(mockPendingChange.getChangeTypes()).thenReturn(ImmutableList.of(ServerStatusType.EDIT));
         when(CommandUtils.getStatusForFiles(mockProject, mockServerContext, ImmutableList.of(CURRENT_FILE_PATH)))

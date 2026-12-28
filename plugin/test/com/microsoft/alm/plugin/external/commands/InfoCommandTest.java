@@ -89,8 +89,8 @@ public class InfoCommandTest extends AbstractCommandTest {
                 "Server path:   $/TFVC_1/src/com/microsoft/demo/HelloWorld.java\n" +
                 "Changeset:     13\n" +
                 "Deletion ID:   0\n" +
-                "Lock:          none\n" +
-                "Lock owner:\n" +
+                "Lock:          check-out\n" +
+                "Lock owner:    John Smith\n" +
                 "Last modified: Sep 8, 2016 4:34:33 PM\n" +
                 "Type:          file\n" +
                 "File type:     windows-1252\n" +
@@ -101,10 +101,16 @@ public class InfoCommandTest extends AbstractCommandTest {
         Assert.assertEquals("$/TFVC_1/build.xml", infos.get(0).getServerItem());
         Assert.assertEquals("18", infos.get(0).getLocalVersion());
         Assert.assertEquals("19", infos.get(0).getServerVersion());
+        Assert.assertEquals("Nov 18, 2016 11:10:20 AM", infos.get(0).getLastModified());
+        Assert.assertEquals("none", infos.get(0).getLock());
+        Assert.assertEquals("", infos.get(0).getLockOwner());
         Assert.assertEquals("/path/to/HelloWorld.java", infos.get(1).getLocalItem());
         Assert.assertEquals("$/TFVC_1/src/com/microsoft/demo/HelloWorld.java", infos.get(1).getServerItem());
         Assert.assertEquals("13", infos.get(1).getLocalVersion());
         Assert.assertEquals("13", infos.get(1).getServerVersion());
+        Assert.assertEquals("Sep 8, 2016 4:34:33 PM", infos.get(1).getLastModified());
+        Assert.assertEquals("check-out", infos.get(1).getLock());
+        Assert.assertEquals("John Smith", infos.get(1).getLockOwner());
     }
 
     @Test(expected = RuntimeException.class)

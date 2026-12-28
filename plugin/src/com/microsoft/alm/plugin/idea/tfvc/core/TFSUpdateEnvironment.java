@@ -26,6 +26,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Ref;
 import com.intellij.openapi.vcs.FilePath;
 import com.intellij.openapi.vcs.VcsException;
+import com.intellij.openapi.vcs.changes.ChangeListManager;
 import com.intellij.openapi.vcs.update.FileGroup;
 import com.intellij.openapi.vcs.update.SequentialUpdatesContext;
 import com.intellij.openapi.vcs.update.UpdateEnvironment;
@@ -34,6 +35,7 @@ import com.intellij.openapi.vcs.update.UpdatedFiles;
 import com.microsoft.alm.plugin.external.models.SyncResults;
 import com.microsoft.alm.plugin.external.utils.CommandUtils;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
+import com.microsoft.alm.plugin.idea.common.ui.star.StarRequest;
 import com.microsoft.alm.plugin.idea.tfvc.core.tfs.TFVCUtil;
 import com.microsoft.alm.plugin.idea.tfvc.core.tfs.TfsFileUtil;
 import com.microsoft.alm.plugin.idea.tfvc.core.tfs.conflicts.ConflictsEnvironment;
@@ -98,10 +100,13 @@ public class TFSUpdateEnvironment implements UpdateEnvironment {
             for (final String file : results.getUpdatedFiles()) {
                 updatedFiles.getGroupById(FileGroup.UPDATED_ID).add(file, TFSVcs.getKey(), null);
             }
+            for (final String file : results.getMergedFiles()) {
+                updatedFiles.getGroupById(FileGroup.MERGED_ID).add(file, TFSVcs.getKey(), null);
+            }
 
             // check and resolve conflicts
             // updatedFiles updated in the helper class
-            if (results.doConflictsExists()) {
+            if (results.doConflictsExists() || hasOtherConflicts(filesUpdatePaths)) {
                 logger.info("Conflicts found during update");
                 final ResolveConflictHelper conflictHelper = new ResolveConflictHelper(tfsVcs.getProject(), updatedFiles, filesUpdatePaths);
                 ConflictsEnvironment.getConflictsHandler().resolveConflicts(tfsVcs.getProject(), conflictHelper);
@@ -118,6 +123,10 @@ public class TFSUpdateEnvironment implements UpdateEnvironment {
 
         // TODO (JetBrains) content roots can be renamed while executing
         TfsFileUtil.refreshAndInvalidate(tfsVcs.getProject(), contentRoots, false);
+
+        if (exceptions.isEmpty()) {
+            StarRequest.operationSucceeded(project);
+        }
 
         return new UpdateSession() {
             @Override
@@ -139,6 +148,28 @@ public class TFSUpdateEnvironment implements UpdateEnvironment {
         };
     }
 
+
+    /**
+     * "tf get" does not mention the unresolved conflicts of a merge, nor a file that was deleted here and changed on the
+     * server. The server refuses the check-in of these files until the user has resolved the conflicts.
+     */
+    private boolean hasOtherConflicts(final List<String> updatePaths) {
+        if (ChangeListManager.getInstance(project).getAllChanges().isEmpty()) {
+            return false;
+        }
+
+        try {
+            for (final String path : updatePaths) {
+                if (CommandUtils.hasConflicts(tfsVcs.getServerContext(false), path)) {
+                    return true;
+                }
+            }
+        } catch (Exception e) {
+            // The update itself was successful
+            logger.warn("Unable to look for conflicts of the local changes", e);
+        }
+        return false;
+    }
 
     @Override
     @Nullable

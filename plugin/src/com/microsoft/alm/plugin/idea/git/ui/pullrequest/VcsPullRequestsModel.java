@@ -31,12 +31,10 @@ import org.slf4j.LoggerFactory;
 
 public class VcsPullRequestsModel extends TabModelImpl<PullRequestsTreeModel> {
     private static final Logger logger = LoggerFactory.getLogger(VcsPullRequestsModel.class);
-    private final GitRepository gitRepository;
 
     public VcsPullRequestsModel(@NotNull Project project) {
         super(project, new PullRequestsTreeModel(), "PullRequestsTab.");
         operationInputs = new Operation.CredInputsImpl();
-        gitRepository = VcsHelper.getGitRepository(project);
     }
 
     protected void createDataProvider() {
@@ -44,12 +42,19 @@ public class VcsPullRequestsModel extends TabModelImpl<PullRequestsTreeModel> {
     }
 
     private boolean isTfGitRepository() {
-        return isTeamServicesRepository() && gitRepository != null;
+        return isTeamServicesRepository() && getGitRepository() != null;
+    }
+
+    /**
+     * The repository may be unknown when the tab is created, or it may be connected to the server later
+     */
+    private GitRepository getGitRepository() {
+        return VcsHelper.getGitRepository(project);
     }
     
     public void openGitRepoLink() {
         if (isTfGitRepository()) {
-            final ServerContext context = TfGitHelper.getSavedServerContext(gitRepository);
+            final ServerContext context = TfGitHelper.getSavedServerContext(getGitRepository());
             if (context != null && context.getGitRepository() != null) {
                 if (StringUtils.isNotEmpty(context.getGitRepository().getRemoteUrl())) {
                     BrowserUtil.browse(context.getGitRepository().getRemoteUrl()
@@ -61,7 +66,7 @@ public class VcsPullRequestsModel extends TabModelImpl<PullRequestsTreeModel> {
 
     public void openSelectedItemsLink() {
         if (isTfGitRepository()) {
-            final ServerContext context = TfGitHelper.getSavedServerContext(gitRepository);
+            final ServerContext context = TfGitHelper.getSavedServerContext(getGitRepository());
             final GitPullRequest pullRequest = getSelectedPullRequest();
             if (context != null && pullRequest != null) {
                 BrowserUtil.browse(getPullRequestWebLink(context.getGitRepository().getRemoteUrl(),
@@ -81,7 +86,7 @@ public class VcsPullRequestsModel extends TabModelImpl<PullRequestsTreeModel> {
      */
     public void abandonSelectedPullRequest() {
         if (isTfGitRepository()) {
-            final ServerContext context = TfGitHelper.getSavedServerContext(gitRepository);
+            final ServerContext context = TfGitHelper.getSavedServerContext(getGitRepository());
 
             final Task.Backgroundable abandonPullRequestTask = new Task.Backgroundable(project, TfPluginBundle.message(TfPluginBundle.KEY_VCS_PR_TITLE)) {
                 boolean abandonPR;
@@ -143,7 +148,7 @@ public class VcsPullRequestsModel extends TabModelImpl<PullRequestsTreeModel> {
 
     private GitPullRequest getSelectedPullRequest() {
         if (isTfGitRepository()) {
-            final ServerContext context = TfGitHelper.getSavedServerContext(gitRepository);
+            final ServerContext context = TfGitHelper.getSavedServerContext(getGitRepository());
 
             if (context != null && context.getGitRepository() != null) {
                 if (StringUtils.isNotEmpty(context.getGitRepository().getRemoteUrl())) {
@@ -179,11 +184,11 @@ public class VcsPullRequestsModel extends TabModelImpl<PullRequestsTreeModel> {
     }
 
     public void createNewItem() {
-        if (!isTeamServicesRepository() || gitRepository == null) {
+        if (!isTfGitRepository()) {
             return;
         }
 
-        final CreatePullRequestController createPullRequestController = new CreatePullRequestController(project, gitRepository);
+        final CreatePullRequestController createPullRequestController = new CreatePullRequestController(project, getGitRepository());
         createPullRequestController.showModalDialog();
 
         //TODO: how do we know this is done to refresh the tree?

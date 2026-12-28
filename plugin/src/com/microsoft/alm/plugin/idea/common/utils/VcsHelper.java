@@ -3,19 +3,25 @@
 
 package com.microsoft.alm.plugin.idea.common.utils;
 
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.project.ProjectUtil;
+import com.intellij.openapi.util.ThrowableComputable;
 import com.intellij.openapi.vcs.AbstractVcs;
 import com.intellij.openapi.vcs.ProjectLevelVcsManager;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.microsoft.alm.common.utils.ArgumentHelper;
+import com.microsoft.alm.common.utils.UrlHelper;
 import com.microsoft.alm.plugin.context.RepositoryContext;
 import com.microsoft.alm.plugin.context.RepositoryContextManager;
 import com.microsoft.alm.plugin.external.models.Workspace;
+import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
 import com.microsoft.alm.plugin.idea.git.utils.TfGitHelper;
 import com.microsoft.alm.plugin.idea.tfvc.core.TFSVcs;
 import com.microsoft.alm.plugin.idea.tfvc.core.TfvcWorkspaceLocator;
+import com.microsoft.alm.plugin.idea.tfvc.core.tfs.TfsFileUtil;
 import git4idea.GitUtil;
 import git4idea.GitVcs;
 import git4idea.branch.GitBranchUtil;
@@ -26,7 +32,7 @@ import org.apache.commons.lang.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.net.URI;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -134,6 +140,8 @@ public class VcsHelper {
     /**
      * This method creates a RepositoryContext object from the local project context.
      * It works for TF Git or TFVC repositories. Any other type of repo will return null.
+     * The first call for a TFVC project asks the TFVC client and maybe the server, so on the UI thread it shows a
+     * progress window. Don't call it when an action is updated.
      *
      * @param project
      * @return
@@ -142,16 +150,6 @@ public class VcsHelper {
         ArgumentHelper.checkNotNull(project, "project");
         try {
             final String projectRootFolder = project.getBasePath();
-
-            // Check the manager first since that's where we cache these things
-            //TODO this cache doesn't include the current branch info that could have changed. We should probably only cache stuff for TFVC
-            RepositoryContext context = RepositoryContextManager.getInstance().get(projectRootFolder);
-            if (context != null) {
-                logger.info("getRepositoryContext: cache hit: " + projectRootFolder);
-                return context;
-            }
-            logger.info("getRepositoryContext: cache miss: " + projectRootFolder);
-
             final ProjectLevelVcsManager projectLevelVcsManager = ProjectLevelVcsManager.getInstance(project);
             // Check for Git, then TFVC
             if (projectLevelVcsManager.checkVcsIsActive(GitVcs.NAME)) {
@@ -159,23 +157,27 @@ public class VcsHelper {
                 final GitRepository repository = getGitRepository(project);
                 if (repository != null && TfGitHelper.isTfGitRepository(repository)) {
                     final GitRemote gitRemote = TfGitHelper.getTfGitRemote(repository);
-                    final String gitRemoteUrl = Objects.requireNonNull(gitRemote.getFirstUrl());
+                    // The address is used to work with the server, which isn't possible over SSH
+                    final String gitRemoteUrl = UrlHelper.getWebGitUrl(Objects.requireNonNull(gitRemote.getFirstUrl()));
                     // TODO: Fix this HACK. There doesn't seem to be a clear way to get the full name of the current branch
                     final String branch = GIT_BRANCH_PREFIX + GitBranchUtil.getDisplayableBranchText(repository);
-                    context = RepositoryContext.createGitContext(projectRootFolder, repository.getRoot().getName(), branch, URI.create(gitRemoteUrl));
+                    // Not cached: it's quick to create and the current branch may change
+                    return RepositoryContext.createGitContext(projectRootFolder, repository.getRoot().getName(), branch, UrlHelper.createUri(gitRemoteUrl));
                 }
             } else if (projectLevelVcsManager.checkVcsIsActive(TFSVcs.TFVC_NAME)) {
-                final Workspace workspace = TfvcWorkspaceLocator.getPartialWorkspace(project, false);
-                if (workspace != null) {
-                    final String projectName = getTeamProjectFromTfvcServerPath(
-                            workspace.getMappings().size() > 0 ? workspace.getMappings().get(0).getServerPath() : null);
-                    context = RepositoryContext.createTfvcContext(projectRootFolder, workspace.getName(), projectName, workspace.getServerUri());
+                final RepositoryContext cachedContext = RepositoryContextManager.getInstance().get(projectRootFolder);
+                if (cachedContext != null) {
+                    return cachedContext;
                 }
-            }
 
-            if (context != null) {
-                RepositoryContextManager.getInstance().add(context);
-                return context;
+                logger.info("getRepositoryContext: cache miss: " + projectRootFolder);
+                final Workspace workspace = getTfvcWorkspace(project);
+                if (workspace != null) {
+                    final RepositoryContext context = RepositoryContext.createTfvcContext(projectRootFolder,
+                            workspace.getName(), getTeamProjectName(workspace, projectRootFolder), workspace.getServerUri());
+                    RepositoryContextManager.getInstance().add(context);
+                    return context;
+                }
             }
         } catch (Throwable t) {
             // Don't let errors bubble out here, just return null if something goes wrong
@@ -184,6 +186,35 @@ public class VcsHelper {
 
         logger.info("getRepositoryContext: We couldn't determine the VCS provider, so returning null.");
         return null;
+    }
+
+    private static Workspace getTfvcWorkspace(final Project project) {
+        if (!ApplicationManager.getApplication().isDispatchThread()) {
+            return TfvcWorkspaceLocator.getPartialWorkspace(project, false);
+        }
+
+        return ProgressManager.getInstance().runProcessWithProgressSynchronously(
+                (ThrowableComputable<Workspace, RuntimeException>) () -> TfvcWorkspaceLocator.getPartialWorkspace(project, false),
+                TfPluginBundle.message(TfPluginBundle.KEY_TFVC_MANAGE_WORKSPACES_LOAD_MSG), false, project);
+    }
+
+    /**
+     * The team project is taken from the mapping the project folder belongs to: a workspace may have mappings for several
+     * team projects or one mapping for the whole collection.
+     */
+    private static String getTeamProjectName(final Workspace workspace, final String projectRootFolder) {
+        // File converts the path to the format of the operating system
+        final String projectPath = TfsFileUtil.translateLocalItemToServerItem(new File(projectRootFolder).getPath(), workspace.getMappings());
+        if (projectPath != null) {
+            return getTeamProjectFromTfvcServerPath(projectPath);
+        }
+
+        for (final Workspace.Mapping mapping : workspace.getMappings()) {
+            if (!mapping.isCloaked()) {
+                return getTeamProjectFromTfvcServerPath(mapping.getServerPath());
+            }
+        }
+        return StringUtils.EMPTY;
     }
 
     /**

@@ -5,6 +5,7 @@ package com.microsoft.alm.plugin.idea.common.ui.controls;
 
 import com.intellij.icons.AllIcons;
 import com.intellij.ide.DataManager;
+import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.DefaultActionGroup;
 import com.intellij.openapi.project.DumbAwareAction;
@@ -15,6 +16,7 @@ import com.intellij.ui.JBColor;
 import com.intellij.util.ui.JBUI;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
 import com.microsoft.alm.plugin.idea.common.utils.IdeaHelper;
+import org.jetbrains.annotations.NotNull;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -165,7 +167,17 @@ public abstract class FilterDropDown extends JPanel {
         public LoadingAction() {
             super(TfPluginBundle.message(TfPluginBundle.KEY_VCS_LOADING));
             this.getTemplatePresentation().setText(TfPluginBundle.message(TfPluginBundle.KEY_VCS_LOADING), false);
-            this.getTemplatePresentation().setEnabled(false);
+        }
+
+        @Override
+        public void update(@NotNull final AnActionEvent anActionEvent) {
+            anActionEvent.getPresentation().setEnabled(false);
+        }
+
+        @NotNull
+        @Override
+        public ActionUpdateThread getActionUpdateThread() {
+            return ActionUpdateThread.BGT;
         }
 
         @Override

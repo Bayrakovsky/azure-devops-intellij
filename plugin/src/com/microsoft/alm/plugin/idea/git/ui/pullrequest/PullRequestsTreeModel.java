@@ -16,6 +16,7 @@ import javax.swing.tree.TreePath;
 import javax.swing.tree.TreeSelectionModel;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 public class PullRequestsTreeModel extends DefaultTreeModel implements FilteredModel {
     private final PRTreeNode root;
@@ -139,7 +140,7 @@ public class PullRequestsTreeModel extends DefaultTreeModel implements FilteredM
                 StringUtils.containsIgnoreCase(String.valueOf(pr.getPullRequestId()), filter) ||
                 StringUtils.containsIgnoreCase(pr.getSourceRefName().replace(PRTreeCellRenderer.GIT_REFS_HEADS, ""), filter) ||
                 StringUtils.containsIgnoreCase(pr.getTargetRefName().replace(PRTreeCellRenderer.GIT_REFS_HEADS, ""), filter) ||
-                StringUtils.containsIgnoreCase(pr.getMergeStatus().toString(), filter) ||
+                StringUtils.containsIgnoreCase(Objects.toString(pr.getMergeStatus(), null), filter) ||
                 StringUtils.containsIgnoreCase(DateHelper.getFriendlyDateTimeString(pr.getCreationDate()), filter)
                 ) {
             return true;

@@ -4,6 +4,7 @@
 package com.microsoft.alm.plugin.external.commands;
 
 import com.microsoft.alm.plugin.context.ServerContext;
+import com.microsoft.alm.plugin.external.exceptions.ToolException;
 import com.microsoft.alm.plugin.external.exceptions.ToolMemoryException;
 import com.microsoft.alm.plugin.external.tools.TfTool;
 import com.microsoft.alm.plugin.external.utils.ProcessHelper;
@@ -18,8 +19,11 @@ import org.mockito.stubbing.Answer;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.concurrent.TimeoutException;
 
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -89,6 +93,35 @@ public class CommandTest extends AbstractCommandTest {
         @Override
         public String parseOutput(String stdout, String stderr) {
             return stdout;
+        }
+    }
+
+    @Test
+    public void testErrorWithoutMessage() {
+        final RuntimeException error = new RuntimeException((String) null);
+
+        assertSame(error, assertThrows(RuntimeException.class, () -> new FailingCommand(error).runSynchronously()));
+    }
+
+    @Test
+    public void testCheckedErrorWithoutMessage() {
+        final TimeoutException error = new TimeoutException();
+
+        final ToolException exception = assertThrows(ToolException.class, () -> new FailingCommand(error).runSynchronously());
+        assertSame(error, exception.getCause());
+    }
+
+    private class FailingCommand extends MyCommand {
+        private final Throwable error;
+
+        private FailingCommand(final Throwable error) {
+            super(null);
+            this.error = error;
+        }
+
+        @Override
+        public void run(final Listener<String> listener) {
+            listener.completed(null, error);
         }
     }
 

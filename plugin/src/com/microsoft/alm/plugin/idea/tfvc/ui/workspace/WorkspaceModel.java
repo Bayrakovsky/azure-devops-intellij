@@ -29,6 +29,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vcs.VcsNotifier;
 import com.microsoft.alm.common.utils.ArgumentHelper;
 import com.microsoft.alm.plugin.context.RepositoryContext;
+import com.microsoft.alm.plugin.context.RepositoryContextManager;
 import com.microsoft.alm.plugin.context.ServerContext;
 import com.microsoft.alm.plugin.context.ServerContextManager;
 import com.microsoft.alm.plugin.external.models.Workspace;
@@ -64,8 +65,10 @@ public class WorkspaceModel extends AbstractModel {
     public static final String PROP_MAPPINGS = "mappings";
     public static final String PROP_LOADING = "loading";
     public static final String PROP_LOCATION = "location";
+    public static final String PROP_LOAD_ERROR = "loadError";
 
     private boolean loading;
+    private String loadError;
     private String name;
     private String computer;
     private String owner;
@@ -88,6 +91,13 @@ public class WorkspaceModel extends AbstractModel {
     protected void setLoading(final boolean loading) {
         this.loading = loading;
         setChangedAndNotify(PROP_LOADING);
+    }
+
+    /**
+     * @return the reason why the workspace could not be loaded, or null
+     */
+    public String getLoadError() {
+        return loadError;
     }
 
     public String getName() {
@@ -191,7 +201,7 @@ public class WorkspaceModel extends AbstractModel {
             try {
                 logger.info("loadWorkspace: getting repository context");
                 final RepositoryContext repositoryContext = VcsHelper.getRepositoryContext(project);
-                if (repositoryContext == null || StringUtils.isEmpty(repositoryContext.getUrl()) || StringUtils.isEmpty(repositoryContext.getTeamProjectName())) {
+                if (repositoryContext == null || StringUtils.isEmpty(repositoryContext.getUrl())) {
                     logger.warn("loadWorkspace: Could not determine repositoryContext for project");
                     throw new RuntimeException(TfPluginBundle.message(TfPluginBundle.KEY_WORKSPACE_DIALOG_ERRORS_CONTEXT_FAILED));
                 }
@@ -203,11 +213,16 @@ public class WorkspaceModel extends AbstractModel {
                         true);
                 if (currentServerContext == null) {
                     logger.warn("loadWorkspace: Could not get the context for the repository. User may have canceled.");
-                    throw new NotAuthorizedException(TfPluginBundle.message(TfPluginBundle.KEY_WORKSPACE_DIALOG_ERRORS_AUTH_FAILED, repositoryContext.getUrl()));
+                    throw new NotAuthorizedException(
+                            TfPluginBundle.message(TfPluginBundle.KEY_WORKSPACE_DIALOG_ERRORS_AUTH_FAILED, repositoryContext.getUrl()),
+                            repositoryContext.getUrl());
                 }
 
                 logger.info("loadWorkspace: getting workspace");
                 loadWorkspaceInternal(CommandUtils.getDetailedWorkspace(currentServerContext, project));
+            } catch (RuntimeException e) {
+                loadWorkspaceFailed(e);
+                throw e;
             } finally {
                 loadWorkspaceComplete();
 
@@ -231,11 +246,16 @@ public class WorkspaceModel extends AbstractModel {
                         true);
                 if (currentServerContext == null) {
                     logger.warn("loadWorkspace: Could not get the context for the repository. User may have canceled.");
-                    throw new NotAuthorizedException(TfPluginBundle.message(TfPluginBundle.KEY_WORKSPACE_DIALOG_ERRORS_AUTH_FAILED, repositoryContext.getUrl()));
+                    throw new NotAuthorizedException(
+                            TfPluginBundle.message(TfPluginBundle.KEY_WORKSPACE_DIALOG_ERRORS_AUTH_FAILED, repositoryContext.getUrl()),
+                            repositoryContext.getUrl());
                 }
 
                 logger.info("loadWorkspace: getting workspace by name");
                 loadWorkspaceInternal(CommandUtils.getWorkspace(currentServerContext, workspaceName));
+            } catch (RuntimeException e) {
+                loadWorkspaceFailed(e);
+                throw e;
             } finally {
                 // Make sure to fire events only on the UI thread
                 loadWorkspaceComplete();
@@ -277,6 +297,12 @@ public class WorkspaceModel extends AbstractModel {
             // This shouldn't happen, so we will log this case, but not throw
             logger.warn("loadWorkspace: workspace was returned as null");
         }
+    }
+
+    private void loadWorkspaceFailed(final RuntimeException error) {
+        logger.warn("loadWorkspace: failed", error);
+        loadError = LocalizationServiceImpl.getInstance().getExceptionMessage(error);
+        IdeaHelper.runOnUIThread(() -> setChangedAndNotify(PROP_LOAD_ERROR), false, ModalityState.any());
     }
 
     private void loadWorkspaceComplete() {
@@ -326,11 +352,14 @@ public class WorkspaceModel extends AbstractModel {
 
             // Update the workspace mappings and other properties
             CommandUtils.updateWorkspace(serverContext, oldWorkspace, newWorkspace);
+            // The name and the mappings may have changed, so they have to be read again
+            RepositoryContextManager.getInstance().remove(project.getBasePath());
 
+            boolean allFilesSynced = true;
             if (syncFiles) {
                 IdeaHelper.setProgress(indicator, 0.30,
                         TfPluginBundle.message(TfPluginBundle.KEY_WORKSPACE_DIALOG_SAVE_PROGRESS_SYNCING));
-                CommandUtils.syncWorkspace(serverContext, workspaceRootPath);
+                allFilesSynced = syncWorkspace(serverContext, project, workspaceRootPath);
             }
 
             IdeaHelper.setProgress(indicator, 1.00,
@@ -339,7 +368,7 @@ public class WorkspaceModel extends AbstractModel {
             if (onSuccess != null) {
                 // Trigger the onSuccess callback on the UI thread (it is up to the success handler to notify the user)
                 IdeaHelper.runOnUIThread(onSuccess, false);
-            } else {
+            } else if (allFilesSynced) {
                 // Notify the user of success and provide a link to sync the workspace
                 // (It doesn't make sense to tell the user we are done here if there is another thread still doing work)
                 VcsNotifier.getInstance(project).notifyImportantInfo(
@@ -362,6 +391,24 @@ public class WorkspaceModel extends AbstractModel {
         }
     }
 
+    /**
+     * Syncs all files recursively and shows the errors, if there are any.
+     *
+     * @return true if there were no errors
+     */
+    private static boolean syncWorkspace(final ServerContext context, final Project project, final String workspaceRootPath) {
+        final String errors = CommandUtils.syncWorkspace(context, workspaceRootPath).getErrorSummary();
+        if (errors.isEmpty()) {
+            return true;
+        }
+
+        VcsNotifier.getInstance(project).notifyError(
+                null,
+                TfPluginBundle.message(TfPluginBundle.KEY_WORKSPACE_DIALOG_NOTIFY_SYNC_ERRORS_TITLE),
+                errors);
+        return false;
+    }
+
     public void syncWorkspaceAsync(final ServerContext context, final Project project, final String workspaceRootPath) {
         final Task.Backgroundable backgroundTask = new Task.Backgroundable(project,
                 TfPluginBundle.message(TfPluginBundle.KEY_WORKSPACE_DIALOG_PROGRESS_TITLE),
@@ -372,14 +419,13 @@ public class WorkspaceModel extends AbstractModel {
                     IdeaHelper.setProgress(indicator, 0.30,
                             TfPluginBundle.message(TfPluginBundle.KEY_WORKSPACE_DIALOG_SAVE_PROGRESS_SYNCING));
 
-                    // Sync all files recursively
-                    CommandUtils.syncWorkspace(context, workspaceRootPath);
-
-                    // Notify the user of a successful sync
-                    VcsNotifier.getInstance(project).notifySuccess(
-                            null,
-                            TfPluginBundle.message(TfPluginBundle.KEY_WORKSPACE_DIALOG_NOTIFY_SUCCESS_TITLE),
-                            TfPluginBundle.message(TfPluginBundle.KEY_WORKSPACE_DIALOG_NOTIFY_SUCCESS_SYNC_MESSAGE));
+                    if (syncWorkspace(context, project, workspaceRootPath)) {
+                        // Notify the user of a successful sync
+                        VcsNotifier.getInstance(project).notifySuccess(
+                                null,
+                                TfPluginBundle.message(TfPluginBundle.KEY_WORKSPACE_DIALOG_NOTIFY_SUCCESS_TITLE),
+                                TfPluginBundle.message(TfPluginBundle.KEY_WORKSPACE_DIALOG_NOTIFY_SUCCESS_SYNC_MESSAGE));
+                    }
                 } catch (final Throwable t) {
                     VcsNotifier.getInstance(project).notifyError(
                             null,

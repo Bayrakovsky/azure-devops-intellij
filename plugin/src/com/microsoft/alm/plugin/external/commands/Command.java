@@ -11,12 +11,14 @@ import com.microsoft.alm.plugin.context.ServerContext;
 import com.microsoft.alm.plugin.external.ToolRunner;
 import com.microsoft.alm.plugin.external.ToolRunnerCache;
 import com.microsoft.alm.plugin.external.exceptions.DollarInPathException;
-import com.microsoft.alm.plugin.external.exceptions.ToolException;
+import com.microsoft.alm.plugin.external.exceptions.ToolRunException;
 import com.microsoft.alm.plugin.external.exceptions.ToolMemoryException;
 import com.microsoft.alm.plugin.external.exceptions.ToolParseFailureException;
 import com.microsoft.alm.plugin.external.models.Workspace;
 import com.microsoft.alm.plugin.external.tools.TfTool;
+import com.microsoft.alm.plugin.external.utils.ProcessHelper;
 import com.microsoft.alm.plugin.external.utils.WorkspaceHelper;
+import com.microsoft.alm.plugin.idea.tfvc.ui.settings.EULADialog;
 import com.microsoft.alm.plugin.idea.tfvc.ui.settings.LicenseKind;
 import com.microsoft.tfs.model.connector.TfsLocalPath;
 import com.microsoft.tfs.model.connector.TfsServerPath;
@@ -58,6 +60,8 @@ import java.util.regex.Pattern;
 public abstract class Command<T> {
     private static final Logger logger = LoggerFactory.getLogger(Command.class);
 
+    // C:\folder or \\server\folder
+    private static final Pattern WINDOWS_PATH_PATTERN = Pattern.compile("[A-Za-z]:[\\\\/]|\\\\\\\\");
     private static final Pattern CHANGESET_NUMBER_PATTERN = Pattern.compile("#(\\d+)");
     private static final Pattern INVALID_DOLLAR_PATH_PATTERN = Pattern.compile("TF10122: The path '(.*?)' contains a '\\$' at the beginning of a path component. Remove the '\\$' and try again.");
 
@@ -70,6 +74,9 @@ public abstract class Command<T> {
     // Modern JDKs (24+) print native-access/Unsafe warnings with this prefix to stderr of the TF CLC process;
     // they are not TF errors and must not fail command output parsing.
     private static final String JVM_WARNING_PREFIX = "WARNING:";
+    private static final String LICENSE_NOT_ACCEPTED_MSG = "Run 'tf eula' to accept";
+    // The command was refused, e.g. because of an unknown work item. The output is only the usage of the command then.
+    private static final String ARGUMENT_ERROR_MSG = "An argument error occurred";
 
     private final String name;
     private final boolean useProxyIfAvailable;
@@ -78,6 +85,12 @@ public abstract class Command<T> {
     // The server context provides the server url and credentials for commands
     // Note that this may be null in some cases
     private final ServerContext context;
+
+    // The process of the last run
+    private volatile ToolRunner runner;
+
+    // The directory in which the last run was done if the command hasn't requested another one
+    private volatile String defaultWorkingDirectory = StringUtils.EMPTY;
 
     public interface Listener<T> {
         /**
@@ -148,7 +161,9 @@ public abstract class Command<T> {
         final StringBuilder stdout = new StringBuilder();
         final StringBuilder stderr = new StringBuilder();
         ArgumentHelper.checkNotNull(listener, "listener");
-        final ToolRunner runner = ToolRunnerCache.getRunningToolRunner(TfTool.getValidLocation(),
+        final String toolLocation = TfTool.getValidLocation();
+        defaultWorkingDirectory = ProcessHelper.getWorkingDirectory(StringUtils.EMPTY, toolLocation);
+        runner = ToolRunnerCache.getRunningToolRunner(toolLocation,
                 getArgumentBuilder(), new ToolRunner.Listener() {
                     @Override
                     public void processStandardOutput(final String line) {
@@ -158,6 +173,11 @@ public abstract class Command<T> {
 
                         stdout.append(line + "\n");
                         listener.progress(line, OUTPUT_TYPE_INFO, 50);
+                    }
+
+                    @Override
+                    public void processStandardOutput(final byte[] buffer, final int offset, final int length) {
+                        Command.this.processStandardOutput(buffer, offset, length);
                     }
 
                     @Override
@@ -186,9 +206,14 @@ public abstract class Command<T> {
                         Throwable error = null;
                         T result = null;
                         try {
+                            if (returnCode != 0 && stderr.indexOf(LICENSE_NOT_ACCEPTED_MSG) >= 0) {
+                                throw new ToolEulaNotAcceptedException(LicenseKind.CommandLineClient);
+                            }
+
                             //TODO there are some commands that write errors to stdout and simply return a non-zero exit code (i.e. when a workspace is not found by name)
                             //TODO we may want to pass in the return code to the parse method or something like that to allow the command to inspect this info as well.
-                            result = parseOutput(stdout.toString(), stderr.toString());
+                            final boolean isUsagePrinted = returnCode != 0 && stderr.indexOf(ARGUMENT_ERROR_MSG) >= 0;
+                            result = parseOutput(isUsagePrinted ? StringUtils.EMPTY : stdout.toString(), stderr.toString());
                             if (shouldThrowBadExitCode()) {
                                 TfTool.throwBadExitCode(interpretReturnCode(returnCode));
                             }
@@ -225,10 +250,50 @@ public abstract class Command<T> {
      * This method is provided to allow callers to run the command and wait on the result.
      * You should probably not call this method on the main thread.
      * You should also limit this to fast local commands.
+     * <p/>
+     * If the license agreement of the client isn't accepted yet, the user is asked to do it, and the command is repeated.
      *
      * @return
      */
     public T runSynchronously() {
+        try {
+            return runAndWait();
+        } catch (final ToolEulaNotAcceptedException e) {
+            if (isWaitingForUserAllowed()) {
+                if (EULADialog.askToAccept(e.getLicenseKind())) {
+                    return runAndWait();
+                }
+            } else {
+                EULADialog.requestAcceptance(e.getLicenseKind(), null);
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * Tells whether the command may wait until the user accepts the license agreement. Commands which are run with a lock
+     * must not do it: the UI thread may need the same lock.
+     */
+    protected boolean isWaitingForUserAllowed() {
+        return true;
+    }
+
+    /**
+     * Tells whether the user may stop the command in a modal progress window. This is not for commands that change the
+     * workspace: they would leave it in an unknown state.
+     */
+    protected boolean isCancellable() {
+        return false;
+    }
+
+    private void disposeRunner() {
+        logger.info("The command is cancelled: " + name);
+        if (runner != null) {
+            runner.dispose();
+        }
+    }
+
+    private T runAndWait() {
         final long startTime = System.nanoTime();
         final SettableFuture<T> syncResult = SettableFuture.create();
         final SettableFuture<Throwable> syncError = SettableFuture.create();
@@ -247,29 +312,33 @@ public abstract class Command<T> {
         });
 
         try {
-            Throwable error = syncError.get();
+            final Throwable error = isCancellable()
+                    ? CancellableWait.get(syncError, this::disposeRunner)
+                    : syncError.get();
             if (error != null) {
-                if (error.getMessage().contains("tf eula")) {
-                    throw new ToolEulaNotAcceptedException(LicenseKind.CommandLineClient, error);
-                }
                 if (error instanceof RuntimeException) {
                     logger.warn("Error: {}\nSync stack trace: {}", error, StringUtils.join(Thread.currentThread().getStackTrace(), "\n    at "));
                     throw (RuntimeException) error;
                 } else {
-                    // Wrap the exception
-                    throw new ToolException(ToolException.KEY_TF_BAD_EXIT_CODE, error);
+                    throw new ToolRunException(error);
                 }
             } else {
                 return syncResult.get();
             }
         } catch (InterruptedException | ExecutionException e) {
-            logger.error("CMD: failure", e);
-            throw new ToolException(ToolException.KEY_TF_BAD_EXIT_CODE, e);
+            logger.warn("CMD: failure", e);
+            throw new ToolRunException(e);
         } finally {
             final long endTime = System.nanoTime();
             double seconds = ((double) endTime - startTime) / 1_000_000_000.0;
             logger.info(seconds + " sec - elapsed time for " + this.getArgumentBuilder().toString());
         }
+    }
+
+    /**
+     * Gets the bytes of the standard output as is. It's for commands which print something else than text.
+     */
+    protected void processStandardOutput(final byte[] buffer, final int offset, final int length) {
     }
 
     public abstract T parseOutput(final String stdout, final String stderr);
@@ -428,13 +497,33 @@ public abstract class Command<T> {
 
     protected String getFilePath(final String path, final String filename, final String pathRoot) {
         // If the path still has a ':' at the end, remove it
-        String folderPath = StringUtils.removeEnd(path, ":");
-        // If the path isn't rooted, add in the root
-        if (!Path.isAbsolute(folderPath) && StringUtils.isNotEmpty(pathRoot)) {
-            folderPath = Path.combine(pathRoot, folderPath);
+        return Path.combine(getFullPath(StringUtils.removeEnd(path, ":"), pathRoot), filename);
+    }
+
+    /**
+     * Returns the full path of an item for the path that the tool has printed: it prefers paths relative to its working
+     * directory.
+     *
+     * @param workingFolder the working directory of the command, or an empty string if it has none of its own, see
+     *                      {@link ProcessHelper#startProcess}
+     */
+    protected String getFullPath(final String path, final String workingFolder) {
+        if (StringUtils.isEmpty(path)
+                || Path.isAbsolute(path)
+                || StringUtils.startsWith(path, "$")
+                || WINDOWS_PATH_PATTERN.matcher(path).lookingAt()) {
+            return path;
         }
 
-        return Path.combine(folderPath, filename);
+        return Path.combine(StringUtils.defaultIfEmpty(workingFolder, defaultWorkingDirectory), path);
+    }
+
+    /**
+     * Tells whether this is the line with the folder of the files in the following lines. Names of files never end with a
+     * colon. There is no separator if the folder lies directly in the working directory.
+     */
+    protected static boolean isFolderLine(final String line) {
+        return StringUtils.endsWith(line, ":");
     }
 
     static void checkStderrForInvalidDollarPath(String stderr) {

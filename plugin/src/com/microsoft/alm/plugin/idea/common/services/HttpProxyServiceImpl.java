@@ -8,6 +8,7 @@ import com.intellij.util.net.ProxyConfiguration;
 import com.intellij.util.net.ProxyCredentialStore;
 import com.intellij.util.net.ProxySettings;
 import com.microsoft.alm.common.utils.SystemHelper;
+import com.microsoft.alm.common.utils.UrlHelper;
 import com.microsoft.alm.plugin.services.HttpProxyService;
 import com.microsoft.alm.plugin.services.PluginServiceProvider;
 import org.apache.commons.lang.StringUtils;
@@ -65,10 +66,25 @@ public class HttpProxyServiceImpl implements HttpProxyService {
     }
 
     @Override
-    public boolean useHttpProxy() {
+    public boolean useHttpProxy(final String serverUri) {
         initialize();
-        logger.info("useHttpProxy: " + (useHttpProxyViaSystemProperties || useHttpProxyViaIntelliJProperties));
-        return useHttpProxyViaSystemProperties || useHttpProxyViaIntelliJProperties;
+        final boolean result = useHttpProxyViaSystemProperties
+                || (useHttpProxyViaIntelliJProperties && !isProxyException(serverUri));
+        logger.info("useHttpProxy: " + result);
+        return result;
+    }
+
+    /**
+     * Checks the "No proxy for" list of the IDE. Servers in the local network usually can't be reached through the proxy.
+     */
+    private static boolean isProxyException(final String serverUri) {
+        final ProxyConfiguration.StaticProxyConfiguration configuration = getStaticProxyConfiguration();
+        if (configuration == null || StringUtils.isEmpty(serverUri)) {
+            return false;
+        }
+
+        final String host = UrlHelper.createUri(serverUri).getHost();
+        return host != null && ProxyConfiguration.buildProxyExceptionsMatcher(configuration.getExceptions()).test(host);
     }
 
     @Override

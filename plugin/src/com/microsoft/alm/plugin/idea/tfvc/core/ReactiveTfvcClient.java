@@ -8,6 +8,7 @@ import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.microsoft.alm.plugin.authentication.AuthenticationInfo;
 import com.microsoft.alm.plugin.context.ServerContext;
+import com.microsoft.alm.plugin.external.exceptions.ToolException;
 import com.microsoft.alm.plugin.external.models.ExtendedItemInfo;
 import com.microsoft.alm.plugin.external.models.ItemInfo;
 import com.microsoft.alm.plugin.external.models.PendingChange;
@@ -19,12 +20,17 @@ import com.microsoft.tfs.model.connector.TfsLocalPath;
 import com.microsoft.tfs.model.connector.TfsPath;
 import com.microsoft.tfs.model.connector.TfsWorkspaceInfo;
 import com.microsoft.tfs.model.connector.TfvcCheckoutResult;
+import com.microsoft.tfs.model.connector.TfvcRenameItem;
+import com.microsoft.tfs.model.connector.TfvcRenameResult;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -52,12 +58,27 @@ public class ReactiveTfvcClient implements TfvcClient {
             @NotNull String title,
             @NotNull Supplier<CompletionStage<T>> action) {
         long startTime = System.nanoTime();
-        return action.get().whenComplete((result, ex) -> {
+        return action.get().handle((result, ex) -> {
             long endTime = System.nanoTime();
             double seconds = ((double) endTime - startTime) / 1_000_000_000.0;
             String status = ex == null ? "successfully" : "with error";
             ourLogger.trace(title + " finished " + status + " in " + seconds + " sec");
+            if (ex != null) {
+                throw toCompletionException(ex);
+            }
+            return result;
         });
+    }
+
+    /**
+     * A request is only cancelled when the client process stops. The next request starts a new process.
+     */
+    @NotNull
+    private static CompletionException toCompletionException(@NotNull Throwable ex) {
+        Throwable cause = ex instanceof CompletionException && ex.getCause() != null ? ex.getCause() : ex;
+        return new CompletionException(cause instanceof CancellationException
+                ? new ToolException(ToolException.KEY_TF_CLIENT_STOPPED, cause)
+                : cause);
     }
 
     @Override
@@ -181,17 +202,19 @@ public class ReactiveTfvcClient implements TfvcClient {
 
     @NotNull
     @Override
-    public CompletionStage<Boolean> renameFileAsync(
+    public CompletionStage<TfvcRenameResult> renameFilesAsync(
             @Nullable Project project,
             @NotNull ServerContext serverContext,
-            @NotNull Path oldFile,
-            @NotNull Path newFile) {
+            @NotNull Map<Path, Path> paths) {
         return traceTime("Rename", () -> {
             ServerIdentification serverIdentification = getServerIdentification(serverContext);
-            TfsLocalPath oldPath = TfsFileUtil.createLocalPath(oldFile);
-            TfsLocalPath newPath = TfsFileUtil.createLocalPath(newFile);
+            List<TfvcRenameItem> items = paths.entrySet().stream()
+                    .map(entry -> new TfvcRenameItem(
+                            TfsFileUtil.createLocalPath(entry.getKey()),
+                            TfsFileUtil.createLocalPath(entry.getValue())))
+                    .collect(Collectors.toList());
             return ReactiveTfvcClientHolder.getInstance().getClient(project)
-                    .thenCompose(client -> client.renameFileAsync(serverIdentification, oldPath, newPath));
+                    .thenCompose(client -> client.renameFilesAsync(serverIdentification, items));
         });
     }
 

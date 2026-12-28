@@ -12,11 +12,9 @@ import org.slf4j.Logger;
 
 import javax.ws.rs.NotAuthorizedException;
 import java.net.URI;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.Future;
 
 /**
  * This is an abstract Operation class to use as a base class for other operations.
@@ -189,39 +187,9 @@ public abstract class Operation {
         // Note that this will simply return the existing context if one exists.
         if (repositoryContext.getType() == RepositoryContext.Type.GIT) {
             logger.info("getServerContext: creating GIT context");
-            if (allowPrompt) {
-                final List<ServerContext> authenticatedContexts = new ArrayList<ServerContext>();
-                final List<Future> authTasks = new ArrayList<Future>();
-                //TODO: get rid of the calls that create more background tasks unless they run in parallel
-                try {
-                    authTasks.add(OperationExecutor.getInstance().submitOperationTask(new Runnable() {
-                        @Override
-                        public void run() {
-                            // Get the authenticated context for the gitRemoteUrl
-                            // This should be done on a background thread so as not to block UI or hang the IDE
-                            // Get the context before doing the server calls to reduce possibility of using an outdated context with expired credentials
-                            final ServerContext context = ServerContextManager.getInstance().getUpdatedContext(repositoryContext.getUrl(), false);
-                            if (context != null) {
-                                authenticatedContexts.add(context);
-                            }
-                        }
-                    }));
-                    OperationExecutor.getInstance().wait(authTasks);
-                } catch (Throwable t) {
-                    logger.warn("getServerContext: failed to get authenticated server context", t);
-                    return null;
-                }
-
-                if (authenticatedContexts == null || authenticatedContexts.size() != 1) {
-                    logger.warn("getServerContext: Context not found");
-                    //no context was found, user might have cancelled
-                    return null;
-                } else {
-                    serverContext = authenticatedContexts.get(0);
-                }
-            } else {
-                serverContext = ServerContextManager.getInstance().createContextFromGitRemoteUrl(repositoryContext.getUrl(), allowPrompt);
-            }
+            serverContext = allowPrompt
+                    ? ServerContextManager.getInstance().getUpdatedContext(repositoryContext.getUrl(), false)
+                    : ServerContextManager.getInstance().createContextFromGitRemoteUrl(repositoryContext.getUrl(), false);
         } else {
             logger.info("getServerContext: creating TFVC context");
             serverContext = ServerContextManager.getInstance().createContextFromTfvcServerUrl(
@@ -229,6 +197,7 @@ public abstract class Operation {
         }
 
         if (serverContext == null) {
+            // no context was found, user might have cancelled
             logger.warn("getServerContext: failed to get authenticated server context");
             throw new NotAuthorizedException(repositoryContext.getUrl());
         }

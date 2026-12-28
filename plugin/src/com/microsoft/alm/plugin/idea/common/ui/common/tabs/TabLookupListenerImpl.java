@@ -87,6 +87,8 @@ public abstract class TabLookupListenerImpl implements Operation.Listener {
         } else if (results.hasError()) {
             final ServerContext newContext;
             if (AuthHelper.isNotAuthorizedError(results.getError())) {
+                // It's found again as soon as the data has been loaded with the new credentials
+                isContextFound = false;
                 newContext = ServerContextManager.getInstance().updateAuthenticationInfo(repositoryContext.getUrl()); //call this on a background thread, will hang UI thread if not
             } else if (results.getError() instanceof java.lang.AssertionError &&
                     StringUtils.containsIgnoreCase(results.getError().getMessage(), "Microsoft.TeamFoundation.Git.Server.GitRepositoryNotFoundException")) {
@@ -106,7 +108,6 @@ public abstract class TabLookupListenerImpl implements Operation.Listener {
                         } else {
                             //user cancelled login, don't retry
                             model.setTabStatus(VcsTabStatus.NO_AUTH_INFO);
-                            isContextFound = false;
                         }
                     } else {
                         model.setTabStatus(VcsTabStatus.LOADING_COMPLETED_ERRORS);

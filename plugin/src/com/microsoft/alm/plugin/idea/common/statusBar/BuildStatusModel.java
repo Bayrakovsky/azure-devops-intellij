@@ -7,6 +7,7 @@ import com.intellij.openapi.project.Project;
 import com.microsoft.alm.common.utils.UrlHelper;
 import com.microsoft.alm.plugin.authentication.AuthHelper;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
+import com.microsoft.alm.plugin.idea.common.services.LocalizationServiceImpl;
 import com.microsoft.alm.plugin.idea.common.ui.common.AbstractModel;
 import com.microsoft.alm.plugin.idea.common.utils.DateHelper;
 import com.microsoft.alm.plugin.operations.BuildStatusLookupOperation;
@@ -34,7 +35,8 @@ public class BuildStatusModel extends AbstractModel {
             } else {
                 // Show the error to the user (if we were not able to get a context object then they can Sign In)
                 model = new BuildStatusModel(project, signedIn,
-                        TfPluginBundle.message(TfPluginBundle.KEY_STATUSBAR_BUILD_ERROR, results.getError().getMessage()),
+                        TfPluginBundle.message(TfPluginBundle.KEY_STATUSBAR_BUILD_ERROR,
+                                LocalizationServiceImpl.getInstance().getExceptionMessage(results.getError())),
                         results);
             }
         } else {

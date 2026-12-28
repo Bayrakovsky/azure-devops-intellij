@@ -88,10 +88,10 @@ public class VsoAuthInfoProvider implements AuthenticationInfoProvider {
                 .withDeviceFlowCallback(deviceFlowResponsePrompt.getCallback(cancellationCallback));
         final OAuth2Authenticator oAuth2Authenticator = oAuth2AuthenticatorBuilder.build();
 
-        final URI encodedServerUri = UrlHelper.createUri(serverUri);
-        final TokenPair tokenPair = oAuth2Authenticator.getOAuth2TokenPair(encodedServerUri, PromptBehavior.AUTO);
-
         try {
+            // The callback has to be called even if the browser or the server fails, because somebody waits for it
+            final URI encodedServerUri = UrlHelper.createUri(serverUri);
+            final TokenPair tokenPair = oAuth2Authenticator.getOAuth2TokenPair(encodedServerUri, PromptBehavior.AUTO);
             final AuthenticationInfo authenticationInfo = getAuthenticationInfo(encodedServerUri, tokenPair);
 
             if (authenticationInfo != null) {

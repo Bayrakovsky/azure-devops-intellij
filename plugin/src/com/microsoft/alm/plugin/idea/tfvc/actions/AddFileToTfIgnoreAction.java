@@ -5,15 +5,18 @@ package com.microsoft.alm.plugin.idea.tfvc.actions;
 
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
-import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.command.CommandProcessor;
+import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.diagnostic.Logger;
-import com.intellij.openapi.project.Project;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
+import com.intellij.openapi.progress.ProgressManager;
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.Messages;
+import com.intellij.openapi.util.ThrowableComputable;
 import com.intellij.openapi.vcs.changes.VcsDirtyScopeManager;
-import java.util.Objects;
+import com.microsoft.alm.plugin.external.exceptions.WorkspaceCouldNotBeDeterminedException;
 import com.microsoft.alm.plugin.external.models.Workspace;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
+import com.microsoft.alm.plugin.idea.common.services.LocalizationServiceImpl;
 import com.microsoft.alm.plugin.idea.tfvc.core.TfvcWorkspaceLocator;
 import com.microsoft.alm.plugin.idea.tfvc.core.tfs.TfIgnoreUtil;
 import com.microsoft.alm.plugin.idea.tfvc.core.tfs.TfsFileUtil;
@@ -41,32 +44,46 @@ public class AddFileToTfIgnoreAction extends AnAction {
     public void actionPerformed(AnActionEvent e) {
         ourLogger.info("Performing AddFileToTfIgnoreAction for " + myServerFilePath);
 
-        Workspace partialWorkspace = TfvcWorkspaceLocator.getPartialWorkspace(myProject, true);
-        String filePath = Objects.requireNonNull(
-                TfsFileUtil.translateServerItemToLocalItem(partialWorkspace.getMappings(), myServerFilePath, false));
-        File localFile = new File(filePath);
-        ourLogger.info("Local file path: " + localFile.getAbsolutePath());
+        try {
+            // Asks the TFVC client and maybe the server, so it must not be done on the UI thread
+            Workspace partialWorkspace = ProgressManager.getInstance().runProcessWithProgressSynchronously(
+                    (ThrowableComputable<Workspace, RuntimeException>) () ->
+                            TfvcWorkspaceLocator.getPartialWorkspace(myProject, true),
+                    TfPluginBundle.message(TfPluginBundle.KEY_TFVC_MANAGE_WORKSPACES_LOAD_MSG),
+                    false,
+                    myProject);
+            if (partialWorkspace == null) {
+                throw new WorkspaceCouldNotBeDeterminedException();
+            }
 
-        File tfIgnore = TfIgnoreUtil.findNearestOrRootTfIgnore(partialWorkspace.getMappings(), localFile);
-        ourLogger.info(".tfignore location: " + (tfIgnore == null ? "null" : tfIgnore.getAbsolutePath()));
+            String filePath = TfsFileUtil.translateServerItemToLocalItem(partialWorkspace.getMappings(), myServerFilePath, false);
+            File localFile = filePath == null ? null : new File(filePath);
+            ourLogger.info("Local file path: " + localFile);
 
-        if (tfIgnore != null) {
-            CommandProcessor.getInstance().executeCommand(
-                    myProject,
-                    () -> ApplicationManager.getApplication().runWriteAction(() -> {
-                        try {
-                            TfIgnoreUtil.addToTfIgnore(this, tfIgnore, localFile);
-                        } catch (IOException ex) {
-                            ourLogger.error(ex);
-                        }
-                    }),
-                    null,
-                    null);
+            File tfIgnore = localFile == null
+                    ? null
+                    : TfIgnoreUtil.findNearestOrRootTfIgnore(partialWorkspace.getMappings(), localFile);
+            ourLogger.info(".tfignore location: " + tfIgnore);
+            if (tfIgnore == null) {
+                showError(TfPluginBundle.message(TfPluginBundle.KEY_TFVC_ACTION_ADD_TO_TFIGNORE_NOT_MAPPED, myServerFilePath));
+                return;
+            }
 
-            // Usually the TFVC is already in a bad state (i.e. all the changed files are lost) before this action gets
-            // called, so we need to refresh the VCS changes afterwards.
-            FileDocumentManager.getInstance().saveAllDocuments();
-            VcsDirtyScopeManager.getInstance(myProject).markEverythingDirty();
+            WriteCommandAction.writeCommandAction(myProject)
+                    .run(() -> TfIgnoreUtil.addToTfIgnore(this, tfIgnore, localFile));
+        } catch (RuntimeException | IOException ex) {
+            ourLogger.warn("Unable to add " + myServerFilePath + " to .tfignore", ex);
+            showError(LocalizationServiceImpl.getInstance().getExceptionMessage(ex));
+            return;
         }
+
+        // Usually the TFVC is already in a bad state (i.e. all the changed files are lost) before this action gets
+        // called, so we need to refresh the VCS changes afterwards.
+        FileDocumentManager.getInstance().saveAllDocuments();
+        VcsDirtyScopeManager.getInstance(myProject).markEverythingDirty();
+    }
+
+    private void showError(String message) {
+        Messages.showErrorDialog(myProject, message, TfPluginBundle.message(TfPluginBundle.KEY_TFVC_ACTION_ADD_TO_TFIGNORE));
     }
 }

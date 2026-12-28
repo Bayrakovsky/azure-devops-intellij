@@ -11,6 +11,7 @@ import org.junit.Test;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Arrays;
 import java.util.Collections;
 
 import static org.junit.Assert.assertEquals;
@@ -96,6 +97,48 @@ public class TfvcRootCacheTests {
         myCache.putMappings(Collections.singletonList(createMapping(path)));
         assertEquals(TfvcRootCache.CachedStatus.UNDER_MAPPING_ROOT, myCache.get(child));
         assertEquals(TfvcRootCache.CachedStatus.UNDER_MAPPING_ROOT, myCache.get(sibling));
+    }
+
+    @Test
+    public void newMappingKeepsInformationAboutUnrelatedDirectories() {
+        Path notMapped = Paths.get("/other/project");
+        myCache.putNoMappingsFor(notMapped);
+
+        myCache.putMappings(Collections.singletonList(createMapping(Paths.get("/tmp/project"))));
+
+        assertEquals(TfvcRootCache.CachedStatus.NO_ROOT, myCache.get(notMapped));
+    }
+
+    @Test
+    public void newMappingRemovesInformationAboutItsChildren() {
+        Path child = Paths.get("/tmp/project/child");
+        myCache.putNoMappingsFor(child);
+
+        myCache.putMappings(Collections.singletonList(createMapping(Paths.get("/tmp/project"))));
+
+        assertEquals(TfvcRootCache.CachedStatus.UNDER_MAPPING_ROOT, myCache.get(child));
+    }
+
+    @Test
+    public void cloakedFolderIsNotAMappingRoot() {
+        Path root = Paths.get("/tmp/project");
+        TfsWorkspaceMapping cloaked =
+                new TfsWorkspaceMapping(new TfsLocalPath(""), new TfsServerPath("", "$/project/archive"), true);
+
+        myCache.putMappings(Arrays.asList(cloaked, createMapping(root)));
+
+        assertEquals(TfvcRootCache.CachedStatus.UNKNOWN, myCache.get(Paths.get("")));
+        assertEquals(TfvcRootCache.CachedStatus.IS_MAPPING_ROOT, myCache.get(root));
+    }
+
+    @Test
+    public void directoriesWithTfInTheirNamesCanBeCached() {
+        Path path = Paths.get("/tmp/Company.Tfs/project");
+        myCache.putNoMappingsFor(path);
+        assertEquals(TfvcRootCache.CachedStatus.NO_ROOT, myCache.get(path));
+
+        myCache.putMappings(Collections.singletonList(createMapping(path)));
+        assertEquals(TfvcRootCache.CachedStatus.IS_MAPPING_ROOT, myCache.get(path));
     }
 
     @Test(expected = InvalidPathException.class)

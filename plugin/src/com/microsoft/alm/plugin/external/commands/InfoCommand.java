@@ -108,10 +108,15 @@ public class InfoCommand extends Command<List<ExtendedItemInfo>> {
                 propertyMap.get("changeset"),
                 propertyMap.get("change"),
                 propertyMap.get("type"),
-                propertyMap.get("server lock"),
-                propertyMap.get("server lock owner"),
                 propertyMap.get("server last modified"),
-                propertyMap.get("server file type")
+                propertyMap.get("server file type"),
+                propertyMap.get("server lock"),
+                propertyMap.get("server lock owner")
         );
+    }
+
+    @Override
+    protected boolean isCancellable() {
+        return true;
     }
 }

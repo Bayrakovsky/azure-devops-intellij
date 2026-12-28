@@ -4,6 +4,8 @@
 package com.microsoft.alm.plugin.idea.tfvc.ui.settings;
 
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.TextFieldWithBrowseButton;
+import com.intellij.util.ui.UIUtil;
 import com.microsoft.alm.plugin.external.tools.TfTool;
 import com.microsoft.alm.plugin.services.PluginServiceProvider;
 import com.microsoft.alm.plugin.services.PropertyService;
@@ -16,7 +18,16 @@ import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
 
+import javax.swing.JSpinner;
+import java.util.HashMap;
+import java.util.Map;
+
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 @RunWith(MockitoJUnitRunner.class)
@@ -71,5 +82,48 @@ public class ProjectConfigurableFormTest {
             form.load();
             assertEquals(StringUtils.EMPTY, form.getCurrentExecutablePath());
         }
+    }
+
+    @Test
+    public void testNotModifiedAfterOpening() {
+        storeProperties();
+
+        form.load();
+        assertFalse(form.isModified());
+    }
+
+    @Test
+    public void testResetReturnsToAppliedSettings() {
+        final Map<String, String> properties = storeProperties();
+        properties.put(PropertyService.PROP_TF_HOME, "/old/tf");
+        form.load();
+        final TextFieldWithBrowseButton path = UIUtil.findComponentOfType(form.getContentPane(), TextFieldWithBrowseButton.class);
+        final JSpinner memoryLimit = UIUtil.findComponentOfType(form.getContentPane(), JSpinner.class);
+
+        path.setText("/new/tf");
+        memoryLimit.setValue(4096);
+        assertTrue(form.isModified());
+        form.apply();
+        assertFalse(form.isModified());
+
+        path.setText("/other/tf");
+        memoryLimit.setValue(1024);
+        assertTrue(form.isModified());
+        form.reset();
+
+        assertFalse(form.isModified());
+        assertEquals("/new/tf", path.getText());
+        assertEquals("/new/tf", properties.get(PropertyService.PROP_TF_HOME));
+        assertEquals(4096, memoryLimit.getValue());
+    }
+
+    private Map<String, String> storeProperties() {
+        final Map<String, String> properties = new HashMap<>();
+        when(mockPropertyService.getProperty(anyString())).thenAnswer(invocation -> properties.get(invocation.<String>getArgument(0)));
+        lenient().doAnswer(invocation -> properties.put(invocation.getArgument(0), invocation.getArgument(1)))
+                .when(mockPropertyService).setProperty(anyString(), anyString());
+        when(mockPropertyService.useReactiveClient()).thenCallRealMethod();
+        lenient().doCallRealMethod().when(mockPropertyService).setUseReactiveClient(anyBoolean());
+        return properties;
     }
 }

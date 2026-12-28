@@ -10,6 +10,7 @@ import com.intellij.openapi.vcs.ProjectLevelVcsManager;
 import com.intellij.openapi.vcs.VcsNotifier;
 import com.microsoft.alm.common.utils.UrlHelper;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
+import com.microsoft.alm.plugin.idea.common.services.LocalizationServiceImpl;
 import com.microsoft.alm.plugin.idea.common.starters.StarterBase;
 import com.microsoft.alm.plugin.idea.git.ui.simplecheckout.SimpleCheckoutController;
 import org.apache.commons.lang.StringUtils;
@@ -90,18 +91,13 @@ public class SimpleCheckoutStarter implements StarterBase {
             throw new RuntimeException(TfPluginBundle.message(TfPluginBundle.STARTER_ERRORS_SIMPLECHECKOUT_URI_MISSING_GIT_URL));
         }
 
-        // if an encoding scheme is found then decode the url
+        // if an encoding scheme is found then decode the url and the ref
         if (StringUtils.isNotEmpty(encoding)) {
             url = URLDecoder.decode(url, encoding);
+            ref = StringUtils.isEmpty(ref) ? ref : URLDecoder.decode(ref, encoding);
         }
 
-        if (StringUtils.isNotEmpty(ref)) {
-            ref = URLDecoder.decode(ref, encoding);
-        } else {
-            ref = StringUtils.EMPTY;
-        }
-
-        return createWithGitUrl(url, ref);
+        return createWithGitUrl(url, StringUtils.defaultString(ref));
     }
 
     /**
@@ -118,7 +114,8 @@ public class SimpleCheckoutStarter implements StarterBase {
             //unexpected error occurred while doing simple checkout
             logger.warn("Azure DevOps commandline checkout failed due to an unexpected error", t);
             VcsNotifier.getInstance(project).notifyError(null, TfPluginBundle.message(TfPluginBundle.KEY_CHECKOUT_DIALOG_TITLE),
-                    TfPluginBundle.message(TfPluginBundle.KEY_CHECKOUT_ERRORS_UNEXPECTED, t.getMessage()));
+                    TfPluginBundle.message(TfPluginBundle.KEY_CHECKOUT_ERRORS_UNEXPECTED,
+                            LocalizationServiceImpl.getInstance().getExceptionMessage(t)));
         }
     }
 

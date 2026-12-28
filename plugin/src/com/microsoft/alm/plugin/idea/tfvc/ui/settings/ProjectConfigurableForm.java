@@ -25,11 +25,13 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.fileChooser.FileChooserDescriptor;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.TextFieldWithBrowseButton;
 import com.intellij.openapi.util.Condition;
 import com.intellij.openapi.util.SystemInfo;
+import com.intellij.openapi.util.ThrowableComputable;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.HyperlinkLabel;
 import com.microsoft.alm.plugin.external.exceptions.ToolException;
@@ -53,7 +55,6 @@ import java.awt.event.ActionListener;
 import java.io.File;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.Objects;
 
 public class ProjectConfigurableForm {
     private static Logger ourLogger = Logger.getInstance(ProjectConfigurableForm.class);
@@ -139,7 +140,15 @@ public class ProjectConfigurableForm {
                 }
                 PropertyService.getInstance().setProperty(PropertyService.PROP_TF_HOME, getCurrentExecutablePath());
                 try {
-                    TfTool.checkVersion();
+                    // The program may take a while to start, or it may be a wrong one that never ends
+                    ProgressManager.getInstance().runProcessWithProgressSynchronously(
+                            (ThrowableComputable<Void, RuntimeException>) () -> {
+                                TfTool.checkVersion();
+                                return null;
+                            },
+                            TfPluginBundle.message(TfPluginBundle.KEY_TFVC_TF_VERSION_WARNING_PROGRESS),
+                            false,
+                            myProject);
                     Messages.showInfoMessage(myContentPane, TfPluginBundle.message(TfPluginBundle.KEY_TFVC_SETTINGS_FOUND_EXE), TfPluginBundle.message(TfPluginBundle.KEY_TFVC_TF_VERSION_WARNING_TITLE));
                     downloadLinkPane.setVisible(false);
                 } catch (ToolVersionException e) {
@@ -274,16 +283,19 @@ public class ProjectConfigurableForm {
         }
 
         refreshReactiveClientMemoryLimitAvailability();
+        reactiveClientMemoryLimitSpinner.setValue(getSavedMemoryLimit(propertyService));
+    }
+
+    private static int getSavedMemoryLimit(final PropertyService propertyService) {
         String reactiveClientMemory = propertyService.getProperty(PropertyService.PROP_REACTIVE_CLIENT_MEMORY);
-        reactiveClientMemoryLimitSpinner.setValue(ReactiveTfvcClientHost.REACTIVE_CLIENT_DEFAULT_MEMORY_LIMIT);
         if (reactiveClientMemory != null) {
             try {
-                int memory = Integer.parseInt(reactiveClientMemory);
-                reactiveClientMemoryLimitSpinner.setValue(memory);
+                return Integer.parseInt(reactiveClientMemory);
             } catch (NumberFormatException ex) {
-                ourLogger.error(ex);
+                ourLogger.warn(ex);
             }
         }
+        return ReactiveTfvcClientHost.REACTIVE_CLIENT_DEFAULT_MEMORY_LIMIT;
     }
 
     public void apply() {
@@ -300,19 +312,19 @@ public class ProjectConfigurableForm {
         propertyService.setProperty(
                 PropertyService.PROP_VISUAL_STUDIO_TF_CLIENT_PATH,
                 getCurrentVisualStudioClientPath());
+
+        // "Reset" has to return to the settings that were applied last
+        originalTfLocation = getCurrentExecutablePath();
+        originalVsClientPath = getCurrentVisualStudioClientPath();
     }
 
     public boolean isModified() {
         PropertyService propertyService = PropertyService.getInstance();
-        boolean isReactiveClientEnabled = propertyService.useReactiveClient();;
-        return !(propertyService.getProperty(PropertyService.PROP_TF_HOME).equals(getCurrentExecutablePath())
-                && isReactiveClientEnabled == useReactiveClientCheckBox.isSelected()
-                && Objects.equals(
-                        propertyService.getProperty(PropertyService.PROP_VISUAL_STUDIO_TF_CLIENT_PATH),
-                        getCurrentVisualStudioClientPath())
-                && Objects.equals(
-                        propertyService.getProperty(PropertyService.PROP_REACTIVE_CLIENT_MEMORY),
-                        reactiveClientMemoryLimitSpinner.getValue().toString()));
+        return !StringUtils.defaultString(propertyService.getProperty(PropertyService.PROP_TF_HOME)).equals(getCurrentExecutablePath())
+                || propertyService.useReactiveClient() != useReactiveClientCheckBox.isSelected()
+                || !StringUtils.defaultString(originalVsClientPath).equals(getCurrentVisualStudioClientPath())
+                || (reactiveClientMemoryLimitSpinner.isEnabled()
+                && !reactiveClientMemoryLimitSpinner.getValue().equals(getSavedMemoryLimit(propertyService)));
     }
 
     public void reset() {
@@ -321,6 +333,8 @@ public class ProjectConfigurableForm {
         tfExeField.setText(originalTfLocation);
 
         useReactiveClientCheckBox.setSelected(propertyService.useReactiveClient());
+        refreshReactiveClientMemoryLimitAvailability();
+        reactiveClientMemoryLimitSpinner.setValue(getSavedMemoryLimit(propertyService));
         visualStudioClientField.setText(originalVsClientPath);
     }
 

@@ -7,11 +7,14 @@ import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.ValidationInfo;
 import com.intellij.openapi.vcs.CheckoutProvider;
+import com.intellij.openapi.vcs.VcsKey;
 import com.intellij.openapi.vcs.VcsNotifier;
 import com.intellij.openapi.vcs.ui.VcsCloneComponent;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
+import com.microsoft.alm.plugin.idea.common.services.LocalizationServiceImpl;
+import com.microsoft.alm.plugin.idea.common.ui.star.StarRequest;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -21,6 +24,7 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import java.awt.BorderLayout;
+import java.io.File;
 import java.util.Collections;
 import java.util.List;
 import java.util.function.Predicate;
@@ -72,13 +76,26 @@ public class CheckoutCloneComponent implements VcsCloneComponent {
         }
 
         try {
-            final CheckoutController controller = new CheckoutController(project, listener, specificCheckoutModel);
+            final CheckoutController controller = new CheckoutController(project, new CheckoutProvider.Listener() {
+                @Override
+                public void directoryCheckedOut(final File directory, final VcsKey vcs) {
+                    // Goes first, because the platform's listener opens the project.
+                    StarRequest.showWhenProjectOpens();
+                    listener.directoryCheckedOut(directory, vcs);
+                }
+
+                @Override
+                public void checkoutCompleted() {
+                    listener.checkoutCompleted();
+                }
+            }, specificCheckoutModel);
             controller.showModalDialog();
         } catch (Throwable t) {
             logger.warn("doClone failed unexpectedly", t);
             VcsNotifier.getInstance(project).notifyError(null,
                     TfPluginBundle.message(TfPluginBundle.KEY_CHECKOUT_DIALOG_TITLE),
-                    TfPluginBundle.message(TfPluginBundle.KEY_CHECKOUT_ERRORS_UNEXPECTED, t.getMessage()));
+                    TfPluginBundle.message(TfPluginBundle.KEY_CHECKOUT_ERRORS_UNEXPECTED,
+                            LocalizationServiceImpl.getInstance().getExceptionMessage(t)));
         }
     }
 

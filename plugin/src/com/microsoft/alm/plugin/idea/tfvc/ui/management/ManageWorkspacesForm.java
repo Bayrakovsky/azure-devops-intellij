@@ -219,7 +219,8 @@ public class ManageWorkspacesForm {
             public void mouseClicked(MouseEvent mouseEvent) {
                 super.mouseClicked(mouseEvent);
                 //double click
-                if (mouseEvent.getClickCount() == 2) {
+                // A double click on a server only expands or collapses it
+                if (mouseEvent.getClickCount() == 2 && getSelectedWorkspace() != null) {
                     listenerContainer.triggerEvent(this, CMD_EDIT_WORKSPACE);
                 }
             }

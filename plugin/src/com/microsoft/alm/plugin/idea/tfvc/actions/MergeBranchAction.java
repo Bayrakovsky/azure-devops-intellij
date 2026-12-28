@@ -19,6 +19,7 @@
 
 package com.microsoft.alm.plugin.idea.tfvc.actions;
 
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
@@ -35,6 +36,7 @@ import com.microsoft.alm.plugin.external.models.MergeResults;
 import com.microsoft.alm.plugin.external.models.Workspace;
 import com.microsoft.alm.plugin.external.utils.CommandUtils;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
+import com.microsoft.alm.plugin.idea.common.services.LocalizationServiceImpl;
 import com.microsoft.alm.plugin.idea.tfvc.core.TFSVcs;
 import com.microsoft.alm.plugin.idea.tfvc.core.tfs.TfsFileUtil;
 import com.microsoft.alm.plugin.idea.tfvc.core.tfs.VersionControlPath;
@@ -68,8 +70,17 @@ public class MergeBranchAction extends SingleItemAction implements DumbAware {
                 Path.getDirectoryName(actionContext.getItem().getLocalItem());
 
         // Create the branch provider and prepopulate it
-        InternalBranchListProvider branchListProvider = new InternalBranchListProvider(serverContext, workingFolder);
-        branchListProvider.getBranches(sourceDialogInput);
+        InternalBranchListProvider branchListProvider = new InternalBranchListProvider(project, serverContext, workingFolder);
+        try {
+            branchListProvider.getBranches(sourceDialogInput);
+        } catch (final ProcessCanceledException e) {
+            logger.info("User canceled");
+            return;
+        } catch (final RuntimeException e) {
+            logger.warn("Unable to load branches of " + sourceDialogInput, e);
+            Messages.showErrorDialog(project, LocalizationServiceImpl.getInstance().getExceptionMessage(e), title);
+            return;
+        }
 
         final MergeBranchDialog d = new MergeBranchDialog(project, serverContext, sourceDialogInput, isFolder,
                 branchListProvider);
@@ -85,8 +96,9 @@ public class MergeBranchAction extends SingleItemAction implements DumbAware {
         logger.info("targetServerPath: " + targetServerPath);
 
         try {
-            ProgressManager.getInstance().runProcessWithProgressSynchronously(
-                    (ThrowableComputable<Void, VcsException>) () -> {
+            final boolean isResolved = ProgressManager.getInstance().runProcessWithProgressSynchronously(
+                    (ThrowableComputable<Boolean, VcsException>) () -> {
+                    boolean areConflictsResolved = true;
                     try {
                         // Get the current workspace
                         final Workspace workspace = CommandUtils.getWorkspace(serverContext, actionContext.getProject());
@@ -110,11 +122,6 @@ public class MergeBranchAction extends SingleItemAction implements DumbAware {
                         if (mergeResults.noChangesToMerge()) {
                             logger.info("No changes to merge.");
                             throw new VcsException(TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_MERGE_BRANCH_ERRORS_NO_CHANGES_TO_MERGE, sourceServerPath, targetServerPath));
-                        } else if (mergeResults.errorsExist()) {
-                            //TODO show warnings to users?
-                            final String errorString = StringUtils.join(mergeResults.getErrors(), "; ");
-                            logger.warn("Merge errors exist: " + errorString);
-                            throw new VcsException(TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_MERGE_BRANCH_ERRORS_FOUND, errorString));
                         }
 
                         if (mergeResults.doConflictsExists()) {
@@ -122,7 +129,7 @@ public class MergeBranchAction extends SingleItemAction implements DumbAware {
                             ResolveConflictHelper resolveConflictHelper =
                                     new ResolveConflictHelper(project, null, Collections.singletonList(targetLocalPath), mergeResults);
                             try {
-                                ConflictsEnvironment.getConflictsHandler().resolveConflicts(project, resolveConflictHelper);
+                                areConflictsResolved = ConflictsEnvironment.getConflictsHandler().resolveConflicts(project, resolveConflictHelper);
                             } catch (TfsException e) {
                                 throw TFSVcs.convertToVcsException(e);
                             }
@@ -137,22 +144,36 @@ public class MergeBranchAction extends SingleItemAction implements DumbAware {
                                 break;
                             }
                         }
+
+                        // The files without errors are merged nevertheless
+                        if (mergeResults.errorsExist()) {
+                            //TODO show warnings to users?
+                            final String errorString = StringUtils.join(mergeResults.getErrors(), "; ");
+                            logger.warn("Merge errors exist: " + errorString);
+                            throw new VcsException(TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_MERGE_BRANCH_ERRORS_FOUND, errorString));
+                        }
                     } catch (final Throwable t) {
                         throw TFSVcs.convertToVcsException(t);
                     }
-                    return null;
+                    return areConflictsResolved;
                     }, TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_MERGE_BRANCH_PROGRESS_MERGING), false, project);
 
             // All done
-            final String message = TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_MERGE_BRANCH_SUCCESS, sourceServerPath, targetServerPath);
-            Messages.showInfoMessage(project, message, title);
+            if (isResolved) {
+                Messages.showInfoMessage(project,
+                        TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_MERGE_BRANCH_SUCCESS, sourceServerPath, targetServerPath), title);
+            } else {
+                Messages.showWarningDialog(project,
+                        TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_MERGE_BRANCH_CONFLICTS_LEFT, sourceServerPath, targetServerPath), title);
+            }
         } catch (final Throwable t) {
             logger.warn("Merge Branches failed", t);
-            Messages.showErrorDialog(project, t.getMessage(), title);
+            Messages.showErrorDialog(project, LocalizationServiceImpl.getInstance().getExceptionMessage(t), title);
         }
     }
 
     private static class InternalBranchListProvider implements MergeBranchDialog.BranchListProvider {
+        private final Project project;
         private final String workingFolder;
         private final ServerContext serverContext;
 
@@ -161,7 +182,8 @@ public class MergeBranchAction extends SingleItemAction implements DumbAware {
         private String lastSourceUsed = null;
         private List<String> lastBranchesRetrieved = null;
 
-        public InternalBranchListProvider(final ServerContext serverContext, final String workingFolder) {
+        public InternalBranchListProvider(final Project project, final ServerContext serverContext, final String workingFolder) {
+            this.project = project;
             this.workingFolder = workingFolder;
             this.serverContext = serverContext;
         }
@@ -171,8 +193,11 @@ public class MergeBranchAction extends SingleItemAction implements DumbAware {
             ArgumentHelper.checkNotEmptyString(source, "source");
             // If the source is the same as the last time we were called, we return the same result
             if (!StringUtils.equalsIgnoreCase(lastSourceUsed, source)) {
-                // Not the same so get the list of branches for this new source
-                lastBranchesRetrieved = CommandUtils.getBranches(serverContext, workingFolder, source);
+                // Not the same so get the list of branches for this new source. We are on the UI thread here, so show progress.
+                lastBranchesRetrieved = ProgressManager.getInstance().runProcessWithProgressSynchronously(
+                        (ThrowableComputable<List<String>, RuntimeException>) () ->
+                                CommandUtils.getBranches(serverContext, workingFolder, source),
+                        TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_MERGE_BRANCH_PROGRESS_LOADING), true, project);
                 lastSourceUsed = source;
             }
             return lastBranchesRetrieved;

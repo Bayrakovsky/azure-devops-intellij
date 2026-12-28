@@ -8,6 +8,7 @@ import com.microsoft.alm.common.utils.SystemHelper;
 import com.microsoft.alm.plugin.context.ServerContext;
 import com.microsoft.alm.plugin.external.ToolRunner;
 import com.microsoft.alm.plugin.external.models.VersionSpec;
+import org.apache.commons.lang.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -18,6 +19,7 @@ import org.slf4j.LoggerFactory;
  */
 public class GetBaseVersionCommand extends Command<VersionSpec> {
     private static final Logger logger = LoggerFactory.getLogger(GetBaseVersionCommand.class);
+    private static final String NO_MERGE_HISTORY_MSG = "No merge history entries were found";
 
     private final String workingFolder;
     private final String source;
@@ -57,10 +59,13 @@ public class GetBaseVersionCommand extends Command<VersionSpec> {
      *
      * @param stdout
      * @param stderr
-     * @return
+     * @return the changeset or null if nothing has been merged yet
      */
     @Override
     public VersionSpec parseOutput(final String stdout, final String stderr) {
+        if (StringUtils.startsWith(stderr, NO_MERGE_HISTORY_MSG)) {
+            return null;
+        }
         throwIfError(stderr);
 
         // parse output for file changes/mappings

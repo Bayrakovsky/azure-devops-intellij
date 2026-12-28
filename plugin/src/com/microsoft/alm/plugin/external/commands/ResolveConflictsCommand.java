@@ -67,9 +67,9 @@ public class ResolveConflictsCommand extends Command<List<Conflict>> {
         for (String line : lines) {
             if (StringUtils.startsWith(line, RESOLVED_PREFIX)) {
                 line = StringUtils.removeStart(line, RESOLVED_PREFIX);
-                final int index = line.indexOf(RESOLVED_POST_MSG);
+                final int index = line.lastIndexOf(RESOLVED_POST_MSG);
                 if (index != -1) {
-                    resolved.add(new Conflict(line.substring(0, index), Conflict.ConflictType.RESOLVED));
+                    resolved.add(new Conflict(getFullPath(line.substring(0, index), StringUtils.EMPTY), Conflict.ConflictType.RESOLVED));
                 }
             }
         }

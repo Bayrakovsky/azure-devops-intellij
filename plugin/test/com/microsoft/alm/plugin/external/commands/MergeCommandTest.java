@@ -10,6 +10,8 @@ import com.microsoft.alm.plugin.external.models.VersionSpec;
 import org.junit.Assert;
 import org.junit.Test;
 
+import java.util.Collections;
+
 public class MergeCommandTest extends AbstractCommandTest {
     private final String workingFolder = "/work/folder";
     private final String source = "$/project/branch1/source";
@@ -101,6 +103,30 @@ public class MergeCommandTest extends AbstractCommandTest {
         assertMergeMapping(result, 0, "DemandEquals.java", "C222~C222", "C222", true, ServerStatusType.MERGE, ServerStatusType.EDIT);
         assertMergeMapping(result, 1, "Demand.java", "C222~C222", "C213", false, ServerStatusType.MERGE, ServerStatusType.EDIT);
         assertMergeMapping(result, 2, "Demand2.java", "C215~C215", "T", false, ServerStatusType.MERGE, ServerStatusType.BRANCH);
+    }
+
+    /** From ten operations on, the tool repeats conflicts and errors in the summary. */
+    @Test
+    public void testParseOutput_summaryRepeatsErrors() {
+        final MergeCommand cmd = new MergeCommand(null, workingFolder, source, destination, null, true);
+        final String conflict = "Conflict (merge, edit): $/project/branch1/source/Demand.java;C222~C222 -> $/project/branch2/destination/Demand.java;C222\n";
+        final String error = "TF14078: The type of file cannot be changed.\n";
+
+        final MergeResults result = cmd.parseOutput("", conflict + error + conflict + error);
+
+        Assert.assertEquals(1, result.getMappings().size());
+        Assert.assertEquals(Collections.singletonList(error.trim()), result.getErrors());
+    }
+
+    /** The tool prints "null" for the source of a change that has nothing to do with the merge. */
+    @Test
+    public void testParseOutput_sourceWithoutVersion() {
+        final MergeCommand cmd = new MergeCommand(null, workingFolder, source, destination, null, true);
+
+        final MergeResults result = cmd.parseOutput("", "Conflict (edit): null -> $/project/branch2/destination/Demand.java;C213\n");
+
+        Assert.assertTrue(result.doConflictsExists());
+        Assert.assertEquals("$/project/branch2/destination/Demand.java", result.getMappings().get(0).getToServerItem());
     }
 
     private void assertMergeMapping(final MergeResults results, final int index, final String filename,

@@ -65,6 +65,19 @@ public class SimpleCheckoutStarterTest extends IdeaAbstractTest {
         Assert.assertEquals(VALID_GIT_URL, starter.getGitUrl());
     }
 
+    @Test
+    public void testCreateWithUriAttributesUnEncodedRef() throws Exception {
+        Map<String, String> uriMap = new HashMap<String, String>() {
+            {
+                put("url", VALID_GIT_URL);
+                put("Ref", "main");
+            }
+        };
+
+        SimpleCheckoutStarter starter = SimpleCheckoutStarter.createWithUriAttributes(uriMap);
+        Assert.assertEquals(VALID_GIT_URL, starter.getGitUrl());
+    }
+
     @Test(expected = RuntimeException.class)
     public void testCreateWithUriAttributesNoUrl() throws Exception {
         Map<String, String> uriMap = new HashMap<String, String>() {

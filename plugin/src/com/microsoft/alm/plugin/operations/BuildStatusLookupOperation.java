@@ -180,6 +180,7 @@ public class BuildStatusLookupOperation extends Operation {
             // TODO: The latest REST API allows you to filter the builds based on repo and branch, but the Java SDK
             // TODO: is not up to date with that version yet. We should change this code to use that method as soon
             // TODO: as we can.
+            final String defaultBranch = StringUtils.defaultIfEmpty(context.getGitRepository().getDefaultBranch(), "refs/heads/master");
             final BuildHttpClient buildClient = context.getBuildHttpClient();
             final List<Build> builds = buildClient.getBuilds(context.getTeamProjectReference().getId(), null,
                     null, null, null, null, null, null, BuildStatus.COMPLETED,
@@ -195,12 +196,11 @@ public class BuildStatusLookupOperation extends Operation {
                     // Get the repo and branch for the build and compare them to ours
                     final BuildRepository repo = b.getRepository();
                     if (repo != null && StringUtils.equalsIgnoreCase(context.getGitRepository().getId().toString(), repo.getId())) {
-                        // TODO: Get the constant refs/heads/master from someplace common or query for the default branch from the server
                         // Branch names are case sensitive
-                        if (StringUtils.equals(b.getSourceBranch(), "refs/heads/master")) {
+                        if (StringUtils.equals(b.getSourceBranch(), defaultBranch)) {
                             if (latestBuildForRepository == null) {
-                                // Found the master branch for the repo, so save that off
-                                logger.info("Latest build found for repo for the master branch.");
+                                // Found the default branch for the repo, so save that off
+                                logger.info("Latest build found for repo for the default branch.");
                                 latestBuildForRepository = b;
                             }
                         } else if (StringUtils.equals(b.getSourceBranch(), repositoryContext.getBranch())) {

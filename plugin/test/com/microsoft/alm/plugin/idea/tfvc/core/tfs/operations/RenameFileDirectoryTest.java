@@ -25,6 +25,7 @@ import com.microsoft.alm.plugin.idea.IdeaAbstractTest;
 import com.microsoft.alm.plugin.idea.tfvc.core.ClassicTfvcClient;
 import com.microsoft.alm.plugin.idea.tfvc.core.TFSVcs;
 import com.microsoft.alm.plugin.idea.tfvc.core.TfvcClient;
+import com.microsoft.tfs.model.connector.TfvcRenameResult;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -33,11 +34,9 @@ import org.mockito.MockedStatic;
 import org.mockito.junit.MockitoJUnitRunner;
 
 import java.util.Collections;
-import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
-import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -114,6 +113,8 @@ public class RenameFileDirectoryTest extends IdeaAbstractTest {
         tfsVcsStatic.when(() -> TFSVcs.getInstance(mockProject)).thenReturn(mockTFSVcs);
         //noinspection ResultOfMethodCallIgnored
         localFileSystemStatic.when(LocalFileSystem::getInstance).thenReturn(mockLocalFileSystem);
+        commandUtilsStatic.when(() -> CommandUtils.renameFile(any(), any(), any()))
+                .thenReturn(new TfvcRenameResult(true, false, Collections.emptyList()));
     }
 
     @Test(expected = IncorrectOperationException.class)

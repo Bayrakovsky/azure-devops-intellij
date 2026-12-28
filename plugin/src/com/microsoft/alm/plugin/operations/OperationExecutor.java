@@ -9,27 +9,25 @@ import org.slf4j.LoggerFactory;
 
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 public class OperationExecutor {
     private static final Logger logger = LoggerFactory.getLogger(OperationExecutor.class);
-    final int THREAD_RECOVERY_TIMEOUT_SECONDS = 5;
+    private static final int THREAD_RECOVERY_TIMEOUT_SECONDS = 5;
     // For now we are limiting ourselves to 5 threads (single threaded is way too slow)
-    final int MAX_THREADS = 5;
-    // No need for Core threads and Max threads to be different
-    final int CORE_THREADS = MAX_THREADS;
+    private static final int MAX_THREADS = 5;
     //timeout for each task
-    final long TASK_TIMEOUT_SECONDS = 120L;
+    private static final long TASK_TIMEOUT_SECONDS = 120L;
 
-    // The number of items that can be in the Queue needs to be bigger than the number of threads (10x is somewhat arbitrary)
-    final BlockingQueue<Runnable> queue = new ArrayBlockingQueue<Runnable>(MAX_THREADS * 10);
-    final ThreadPoolExecutor threadPoolExecutor = new ThreadPoolExecutor(CORE_THREADS, MAX_THREADS, THREAD_RECOVERY_TIMEOUT_SECONDS, TimeUnit.SECONDS, queue);
+    // An operation waits for the tasks it submits, so the tasks need their own threads: with common threads a few
+    // operations started together would take all of them and wait for tasks that cannot start.
+    private final ThreadPoolExecutor operationExecutor = createExecutor();
+    private final ThreadPoolExecutor taskExecutor = createExecutor();
 
     private static class Holder {
         public final static OperationExecutor INSTANCE = new OperationExecutor();
@@ -39,17 +37,20 @@ public class OperationExecutor {
         return Holder.INSTANCE;
     }
 
+    private static ThreadPoolExecutor createExecutor() {
+        final ThreadPoolExecutor executor = new ThreadPoolExecutor(MAX_THREADS, MAX_THREADS,
+                THREAD_RECOVERY_TIMEOUT_SECONDS, TimeUnit.SECONDS, new LinkedBlockingQueue<Runnable>());
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
+    }
+
     public UUID executeAsync(final Operation operation, final Operation.Inputs inputs) {
         execute(operation, inputs);
         return operation.getId();
     }
 
-    public int getQueueSize() {
-        return queue.size();
-    }
-
-    private synchronized void execute(final Operation operation, final Operation.Inputs inputs) {
-        threadPoolExecutor.execute(new Runnable() {
+    private void execute(final Operation operation, final Operation.Inputs inputs) {
+        operationExecutor.execute(new Runnable() {
             @Override
             public void run() {
                 try {
@@ -65,7 +66,7 @@ public class OperationExecutor {
     }
 
     public Future submitOperationTask(Runnable task) {
-        return threadPoolExecutor.submit(task);
+        return taskExecutor.submit(task);
     }
 
     public void wait(List<Future> futures) {
@@ -92,6 +93,7 @@ public class OperationExecutor {
     }
 
     public void shutdown() {
-        threadPoolExecutor.shutdown();
+        operationExecutor.shutdown();
+        taskExecutor.shutdown();
     }
 }

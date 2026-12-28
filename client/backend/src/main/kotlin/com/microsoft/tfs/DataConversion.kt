@@ -47,8 +47,23 @@ private fun toPendingChange(pendingSet: PendingSet, pc: PendingChange) = TfsPend
 )
 
 fun toPendingChanges(pendingSet: PendingSet): Iterable<TfsPendingChange> =
-    (pendingSet.pendingChanges.asSequence().map { toPendingChange(pendingSet, it) }
-            + pendingSet.candidatePendingChanges.orEmpty().map { toPendingChange(pendingSet, it) }).asIterable()
+    (pendingSet.pendingChanges.orEmpty().asSequence() + pendingSet.candidatePendingChanges.orEmpty())
+        // An item has no local path if its folder was cloaked or unmapped after the change had been made: there's
+        // nothing to show for it.
+        .filter { it.localItem != null }
+        .map { toPendingChange(pendingSet, it) }
+        .asIterable()
+
+/**
+ * A cloaked folder has no local path in the SDK (null); the protocol has an empty string for that, same as the
+ * command-line client.
+ */
+fun toWorkspaceMapping(workspaceName: String, workingFolder: WorkingFolder): TfsWorkspaceMapping =
+    TfsWorkspaceMapping(
+        TfsLocalPath(workingFolder.localItem.orEmpty()),
+        TfsServerPath(workspaceName, workingFolder.displayServerItem),
+        workingFolder.type == WorkingFolderType.CLOAK
+    )
 
 fun TfsPath.toCanonicalPathString(): String = when (this) {
     is TfsLocalPath -> LocalPath.canonicalize(path)

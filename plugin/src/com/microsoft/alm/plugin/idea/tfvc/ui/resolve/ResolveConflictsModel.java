@@ -71,7 +71,7 @@ public class ResolveConflictsModel extends PageModelImpl {
             };
             ProgressManager.getInstance().runProcessWithProgressSynchronously(resolveRunnable, TfPluginBundle.message(TfPluginBundle.KEY_TFVC_CONFLICT_LOADING_PROGRESS_BAR), false, project);
         } catch (VcsException e) {
-            logger.error("Error while loading conflicts: " + e.getMessage());
+            logger.warn("Error while loading conflicts", e);
             addError(ModelValidationInfo.createWithMessage(TfPluginBundle.message(TfPluginBundle.KEY_TFVC_CONFLICT_LOAD_ERROR)));
         }
     }
@@ -115,6 +115,10 @@ public class ResolveConflictsModel extends PageModelImpl {
 
     public void processSkippedConflicts() {
         conflictHelper.skip(conflictsTableModel.getMyConflicts());
+    }
+
+    public boolean hasConflicts() {
+        return !conflictsTableModel.getMyConflicts().isEmpty();
     }
 
     public ConflictsTableModel getConflictsTableModel() {

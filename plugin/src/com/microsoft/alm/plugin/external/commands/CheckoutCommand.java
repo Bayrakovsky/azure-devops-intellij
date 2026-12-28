@@ -85,7 +85,7 @@ public class CheckoutCommand extends Command<TfvcCheckoutResult> {
                 continue;
 
             if (line.endsWith(":")) {
-                path = line.substring(0, line.length() - 1);
+                path = getFullPath(line.substring(0, line.length() - 1), StringUtils.EMPTY);
             } else {
                 checkedOutFiles.add(TfsFileUtil.createLocalPath(Paths.get(path, line)));
             }

@@ -12,6 +12,14 @@ import java.util.Map;
 public class MockCredentialsPrompt implements CredentialsPrompt {
 
     private Map<String,Boolean> serverSuccessMap = new HashMap<String, Boolean>();
+    private volatile String brokenPromptServerUrl;
+
+    /**
+     * Makes {@link #prompt(String, String)} fail for the server, null makes it work again.
+     */
+    public void setBrokenPromptServerUrl(final String serverUrl) {
+        brokenPromptServerUrl = serverUrl;
+    }
 
     public void registerServer(String serverUrl, Boolean success) {
         serverSuccessMap.put(serverUrl, success);
@@ -23,6 +31,9 @@ public class MockCredentialsPrompt implements CredentialsPrompt {
 
     @Override
     public boolean prompt(String serverUrl, String defaultUserName) {
+        if (serverUrl.equals(brokenPromptServerUrl)) {
+            throw new IllegalStateException("The prompt can't be shown");
+        }
         return true;
     }
 

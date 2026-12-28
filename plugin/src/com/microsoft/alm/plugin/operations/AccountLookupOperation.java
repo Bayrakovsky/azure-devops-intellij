@@ -151,7 +151,7 @@ public class AccountLookupOperation extends Operation {
         try {
             rootNode = objectMapper.readTree(response);
         } catch (IOException e) {
-            logger.error("Could not parse Account response:\n" + response, e);
+            logger.warn("Could not parse Account response", e);
             throw new TeamServicesException(TeamServicesException.KEY_VSO_AUTH_FAILED, e);
         }
 

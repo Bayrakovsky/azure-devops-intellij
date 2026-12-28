@@ -56,12 +56,13 @@ Checkstyle **fails on violations**. It is not part of `buildPlugin`; run it with
 
 ## Tests
 
-There are two test source sets. CI runs both on every push and pull request, and the release
-workflow runs them again before publishing:
+The plugin has two test source sets, and the reactive TFVC backend has its own tests. CI runs all of
+them on every push and pull request, and the release workflow runs them again before publishing:
 
 ```
-./gradlew :plugin:unitTest   # plugin/test-unit: fast, IDE-independent tests (plain JUnit 4)
-./gradlew :plugin:test       # plugin/test: platform tests (JUnit 4 + Mockito 5)
+./gradlew :plugin:unitTest       # plugin/test-unit: fast, IDE-independent tests (plain JUnit 4)
+./gradlew :plugin:test           # plugin/test: platform tests (JUnit 4 + Mockito 5)
+./gradlew :client:backend:test   # client/backend: tests of the reactive TFVC backend
 ```
 
 Put tests for new logic that can be exercised without the IntelliJ platform into `plugin/test-unit`.
@@ -75,7 +76,7 @@ Integration tests (`L2Tests`) additionally require a real Azure DevOps organizat
 Before opening a PR, please check:
 
 - [ ] `./gradlew :plugin:buildPlugin :plugin:checkstyleMain` is green (the same command CI runs).
-- [ ] `./gradlew :plugin:unitTest` and `./gradlew :plugin:test` are green (add tests for new
+- [ ] `./gradlew :plugin:unitTest :plugin:test :client:backend:test` is green (add tests for new
       testable logic, see [Tests](#tests)).
 - [ ] New Java files carry the license header.
 - [ ] If the change is user-visible, it is described in `CHANGELOG.md` in the section of the upcoming

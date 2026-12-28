@@ -19,10 +19,8 @@
 
 package com.microsoft.alm.plugin.idea.tfvc.ui.resolve;
 
-import com.intellij.openapi.project.Project;
 import com.microsoft.alm.plugin.idea.common.ui.common.BaseDialog;
 import com.microsoft.alm.plugin.idea.common.ui.common.PageModel;
-import com.microsoft.alm.plugin.idea.tfvc.core.tfs.conflicts.ResolveConflictHelper;
 
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
@@ -36,10 +34,9 @@ public class ResolveConflictsController implements Observer, ActionListener {
     private final ResolveConflictsDialog dialog;
     private final ResolveConflictsModel model;
 
-    public ResolveConflictsController(final Project project, final ResolveConflictHelper conflictHelper) {
-        this(new ResolveConflictsDialog(project), new ResolveConflictsModel(project, conflictHelper));
-    }
-
+    /**
+     * @param model has to contain the conflicts already
+     */
     public ResolveConflictsController(final ResolveConflictsDialog dialog, final ResolveConflictsModel model) {
         this.dialog = dialog;
         this.model = model;
@@ -47,8 +44,9 @@ public class ResolveConflictsController implements Observer, ActionListener {
         this.dialog.addActionListener(this);
         this.model.addObserver(this);
 
-        this.model.loadConflicts();
         update(null, null);
+        // Show what went wrong while the conflicts were loaded
+        update(null, PageModel.PROP_ERRORS);
     }
 
     public boolean showModalDialog() {

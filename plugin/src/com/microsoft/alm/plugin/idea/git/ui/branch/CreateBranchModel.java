@@ -19,6 +19,7 @@ import com.microsoft.alm.plugin.authentication.AuthHelper;
 import com.microsoft.alm.plugin.context.ServerContext;
 import com.microsoft.alm.plugin.context.ServerContextManager;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
+import com.microsoft.alm.plugin.idea.common.services.LocalizationServiceImpl;
 import com.microsoft.alm.plugin.idea.common.ui.common.AbstractModel;
 import com.microsoft.alm.plugin.idea.common.ui.common.ModelValidationInfo;
 import com.microsoft.alm.plugin.idea.common.utils.IdeaHelper;
@@ -162,7 +163,7 @@ public class CreateBranchModel extends AbstractModel {
         logger.info("CreateBranchModel.createBranch");
         final ModelValidationInfo validationInfo = validate();
         if (validationInfo == null) {
-            final String gitRemoteUrl = TfGitHelper.getTfGitRemote(gitRepository).getFirstUrl();
+            final String gitRemoteUrl = TfGitHelper.getTfGitRemoteUrl(gitRepository);
             final Task.Backgroundable createBranchTask = new Task.Backgroundable(project, TfPluginBundle.message(TfPluginBundle.KEY_CREATE_BRANCH_DIALOG_TITLE),
                     true) {
 
@@ -205,7 +206,7 @@ public class CreateBranchModel extends AbstractModel {
 
             // check returned results
             if (results.size() < 1 || !results.get(0).getSuccess()) {
-                errorMessage = results.size() > 0 ? results.get(0).getCustomMessage() : TfPluginBundle.KEY_CREATE_BRANCH_ERRORS_UNEXPECTED_SERVER_ERROR;
+                errorMessage = getServerErrorMessage(results);
             } else {
                 // Get the repository object for this project
                 final GitRepository gitRepository = TfGitHelper.getTfGitRepository(project);
@@ -243,10 +244,11 @@ public class CreateBranchModel extends AbstractModel {
                     hasNotifiedUser = doBranchCreate(newContext, progressIndicator);
                 } else {
                     //user cancelled login, don't retry
-                    errorMessage = t.getMessage();
+                    errorMessage = LocalizationServiceImpl.getInstance().getExceptionMessage(t);
                 }
             } else {
-                errorMessage = t.getMessage();
+                logger.warn("CreateBranchModel.createBranch failed", t);
+                errorMessage = LocalizationServiceImpl.getInstance().getExceptionMessage(t);
             }
         }
 
@@ -282,6 +284,23 @@ public class CreateBranchModel extends AbstractModel {
             hasNotifiedUser = true;
         }
         return hasNotifiedUser;
+    }
+
+    /**
+     * @return the reason why the server didn't create the branch, never empty
+     */
+    private static String getServerErrorMessage(final List<GitRefUpdateResult> results) {
+        if (!results.isEmpty()) {
+            final GitRefUpdateResult result = results.get(0);
+            if (StringUtils.isNotEmpty(result.getCustomMessage())) {
+                return result.getCustomMessage();
+            }
+            if (result.getUpdateStatus() != null) {
+                // e.g. createBranchPermissionRequired
+                return result.getUpdateStatus().toString();
+            }
+        }
+        return TfPluginBundle.message(TfPluginBundle.KEY_CREATE_BRANCH_ERRORS_UNEXPECTED_SERVER_ERROR);
     }
 
     // This method will ensure that we have a progress indicator to pass on to other methods

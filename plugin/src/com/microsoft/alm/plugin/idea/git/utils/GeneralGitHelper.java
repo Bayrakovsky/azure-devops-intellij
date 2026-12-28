@@ -26,11 +26,6 @@ public class GeneralGitHelper {
      */
     public static String getLastCommitHash(@NotNull final Project project, @NotNull final GitRepository gitRepository,
                                            @NotNull final GitBranch branch) throws VcsException {
-        try {
-            GitRevisionNumber revision = GitRevisionNumber.resolve(project, gitRepository.getRoot(), branch.getName());
-            return revision.asString();
-        } catch (VcsException e) {
-            throw new VcsException(e.getCause());
-        }
+        return GitRevisionNumber.resolve(project, gitRepository.getRoot(), branch.getName()).asString();
     }
 }

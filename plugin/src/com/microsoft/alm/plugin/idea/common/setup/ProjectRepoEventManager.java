@@ -7,7 +7,9 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectCloseListener;
 import com.intellij.openapi.startup.StartupActivity;
 import com.microsoft.alm.common.utils.ArgumentHelper;
+import com.microsoft.alm.plugin.context.RepositoryContextManager;
 import com.microsoft.alm.plugin.events.ServerEventManager;
+import com.microsoft.alm.plugin.idea.common.ui.star.StarRequest;
 import com.microsoft.alm.plugin.idea.common.utils.EventContextHelper;
 import git4idea.repo.GitRepository;
 import git4idea.repo.GitRepositoryChangeListener;
@@ -82,6 +84,7 @@ public class ProjectRepoEventManager {
         public void runActivity(@NotNull final Project project) {
             ProjectRepoEventManager.getInstance().triggerServerEvents(EventContextHelper.SENDER_PROJECT_OPENED, project, null);
             subscribeToRepoChangeEvents(project);
+            StarRequest.projectOpened(project);
         }
     }
 
@@ -89,6 +92,8 @@ public class ProjectRepoEventManager {
         @Override
         public void projectClosing(@NotNull final Project project) {
             ProjectRepoEventManager.getInstance().triggerServerEvents(EventContextHelper.SENDER_PROJECT_CLOSING, project, null);
+            // The workspace may be different when the project is opened again
+            RepositoryContextManager.getInstance().remove(project.getBasePath());
         }
     }
 }

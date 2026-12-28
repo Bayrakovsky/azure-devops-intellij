@@ -28,13 +28,21 @@ import javax.ws.rs.client.Client;
 import javax.ws.rs.client.ClientBuilder;
 import javax.ws.rs.client.ClientRequestContext;
 import javax.ws.rs.client.ClientRequestFilter;
+import javax.ws.rs.client.ClientResponseContext;
+import javax.ws.rs.client.ClientResponseFilter;
 import javax.ws.rs.core.HttpHeaders;
+import javax.ws.rs.core.Response;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 
 /**
  * JAXRS Rest Client helper
  */
 public class RestClientHelper {
+    /** Without the timeouts a request waits forever if the network has disappeared (VPN, sleeping computer). */
+    static final int CONNECT_TIMEOUT_MS = 30 * 1000;
+    static final int READ_TIMEOUT_MS = 100 * 1000;
 
     private static Client createNewClient(ClientConfig clientConfig) {
         return ClientBuilder.newBuilder()
@@ -46,14 +54,14 @@ public class RestClientHelper {
     public static Client getClient(final String serverUri, final String accessTokenValue) {
         final Credentials credentials = new UsernamePasswordCredentials("accessToken", accessTokenValue);
         final ClientConfig clientConfig = getClientConfig(ServerContext.Type.VSO_DEPLOYMENT, credentials, serverUri,
-                PluginServiceProvider.getInstance().getHttpProxyService().useHttpProxy());
+                PluginServiceProvider.getInstance().getHttpProxyService().useHttpProxy(serverUri));
 
         return createNewClient(clientConfig);
     }
 
     public static Client getClient(final ServerContext.Type type, final AuthenticationInfo authenticationInfo) {
         final ClientConfig clientConfig = getClientConfig(type, authenticationInfo,
-                PluginServiceProvider.getInstance().getHttpProxyService().useHttpProxy());
+                PluginServiceProvider.getInstance().getHttpProxyService().useHttpProxy(authenticationInfo.getServerUri()));
         return createNewClient(clientConfig);
     }
 
@@ -73,6 +81,8 @@ public class RestClientHelper {
         final ClientConfig clientConfig = new ClientConfig(jacksonJsonProvider).connectorProvider(connectorProvider);
         clientConfig.property(ApacheClientProperties.CREDENTIALS_PROVIDER, credentialsProvider);
         clientConfig.property(ClientProperties.REQUEST_ENTITY_PROCESSING, RequestEntityProcessing.BUFFERED);
+        clientConfig.property(ClientProperties.CONNECT_TIMEOUT, CONNECT_TIMEOUT_MS);
+        clientConfig.property(ClientProperties.READ_TIMEOUT, READ_TIMEOUT_MS);
 
         // For TFS OnPrem we only support NTLM authentication right now. Since 2016 servers support Basic as well,
         // we need to let the server and client negotiate the protocol instead of preemptively assuming Basic.
@@ -104,6 +114,7 @@ public class RestClientHelper {
                 requestContext.getHeaders().add(HttpHeaders.USER_AGENT, userAgent);
             }
         });
+        clientConfig.register(new ErrorResponseFilter());
 
         return clientConfig;
     }
@@ -114,5 +125,21 @@ public class RestClientHelper {
         final Credentials credentials = AuthHelper.getCredentials(type, authenticationInfo);
 
         return getClientConfig(type, credentials, authenticationInfo.getServerUri(), includeProxySettings);
+    }
+
+    /**
+     * Reads the answer of the server completely if it is an error. The client library of Microsoft closes such an answer
+     * only if it is JSON, and a connection of an answer that was not closed never returns to the pool. There are only two
+     * connections per server, so the third request would wait forever, for example after the password was changed.
+     */
+    private static class ErrorResponseFilter implements ClientResponseFilter {
+        @Override
+        public void filter(final ClientRequestContext requestContext, final ClientResponseContext responseContext) throws IOException {
+            if (responseContext.getStatusInfo().getFamily() != Response.Status.Family.SUCCESSFUL && responseContext.hasEntity()) {
+                try (final InputStream stream = responseContext.getEntityStream()) {
+                    responseContext.setEntityStream(new ByteArrayInputStream(stream.readAllBytes()));
+                }
+            }
+        }
     }
 }

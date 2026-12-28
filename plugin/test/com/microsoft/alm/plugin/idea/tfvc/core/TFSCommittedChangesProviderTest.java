@@ -32,7 +32,6 @@ import java.util.List;
 import static org.junit.Assert.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -94,12 +93,9 @@ public class TFSCommittedChangesProviderTest extends IdeaAbstractTest {
         when(mockChangeBrowserSettings.getChangeAfterFilter()).thenReturn(30L);
         when(mockChangeBrowserSettings.getChangeBeforeFilter()).thenReturn(50L);
 
-        lenient().when(mockChangeSet1.getIdAsInt()).thenReturn(48);
+        when(mockChangeSet1.getIdAsInt()).thenReturn(48);
         when(mockChangeSet2.getIdAsInt()).thenReturn(40);
         when(mockChangeSet3.getIdAsInt()).thenReturn(31);
-        lenient().when(mockChangeSet1.getDate()).thenReturn("2016-08-15T11:50:09.427-0400");
-        when(mockChangeSet2.getDate()).thenReturn("2016-07-11T12:00:00.000-0400");
-        when(mockChangeSet3.getDate()).thenReturn("2016-06-23T04:30:00.00-0400");
 
         tfvcUtilStatic.when(() -> TFVCUtil.isFileUnderTFVCMapping(mockProject, mockRoot)).thenReturn(true);
 
@@ -120,6 +116,7 @@ public class TFSCommittedChangesProviderTest extends IdeaAbstractTest {
         assertEquals(mockVirtualFile, ((TFSRepositoryLocation) repositoryLocation).getRoot());
     }
 
+    /** The list may be filtered by a user or be cut, so its next item isn't the previous version of the files. */
     @Test
     public void testLoadCommittedChanges_FoundChanges() throws Exception {
         final List<ChangeSet> changeSetList = ImmutableList.of(mockChangeSet1, mockChangeSet2, mockChangeSet3);
@@ -128,9 +125,9 @@ public class TFSCommittedChangesProviderTest extends IdeaAbstractTest {
         final RepositoryLocation repositoryLocation = new TFSRepositoryLocation(mockWorkspace, mockVirtualFile);
         committedChangesProvider.loadCommittedChanges(mockChangeBrowserSettings, repositoryLocation, 20, mockAsynchConsumer);
         verify(mockAsynchConsumer, times(3)).consume(any());
-        verify(getMockTfsChangeListBuilder()).createChangeList(eq(mockChangeSet1), eq(40), eq("2016-07-11T12:00:00.000-0400"));
-        verify(getMockTfsChangeListBuilder()).createChangeList(eq(mockChangeSet2), eq(31), eq("2016-06-23T04:30:00.00-0400"));
-        verify(getMockTfsChangeListBuilder()).createChangeList(eq(mockChangeSet3), eq(0), eq(StringUtils.EMPTY));
+        verify(getMockTfsChangeListBuilder()).createChangeList(mockChangeSet1, 47, StringUtils.EMPTY);
+        verify(getMockTfsChangeListBuilder()).createChangeList(mockChangeSet2, 39, StringUtils.EMPTY);
+        verify(getMockTfsChangeListBuilder()).createChangeList(mockChangeSet3, 30, StringUtils.EMPTY);
         verify(mockAsynchConsumer).finished();
         verifyNoMoreInteractions(mockAsynchConsumer);
     }

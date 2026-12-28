@@ -33,13 +33,11 @@ import com.intellij.openapi.vcs.checkin.CheckinEnvironment;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.microsoft.alm.common.utils.UrlHelper;
 import com.microsoft.alm.plugin.context.ServerContext;
-import com.microsoft.alm.plugin.exceptions.TeamServicesException;
 import com.microsoft.alm.plugin.external.utils.CommandUtils;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
-import com.microsoft.alm.plugin.idea.common.services.LocalizationServiceImpl;
+import com.microsoft.alm.plugin.idea.common.ui.star.StarRequest;
 import com.microsoft.alm.plugin.idea.common.utils.VcsHelper;
 import com.microsoft.alm.plugin.idea.tfvc.core.tfs.TfsFileUtil;
-import com.microsoft.alm.plugin.idea.tfvc.core.tfs.VersionControlPath;
 import com.microsoft.alm.plugin.idea.tfvc.core.tfs.operations.ScheduleForDeletion;
 import org.apache.commons.lang3.StringUtils;
 import org.jetbrains.annotations.NonNls;
@@ -142,16 +140,12 @@ public class TFSCheckinEnvironment implements CheckinEnvironment {
             if (!ApplicationManager.getApplication().isUnitTestMode()) {
                 VcsNotifier.getInstance(myVcs.getProject()).notifyImportantInfo(null, TfPluginBundle.message(TfPluginBundle.KEY_TFVC_CHECKIN_SUCCESSFUL_TITLE),
                         TfPluginBundle.message(TfPluginBundle.KEY_TFVC_CHECKIN_SUCCESSFUL_MSG, changesetLink), (notification, hyperlinkEvent) -> BrowserUtil.browse(hyperlinkEvent.getURL()));
+                StarRequest.operationSucceeded(myVcs.getProject());
             }
         } catch (Exception e) {
             // no notification needs to be done by us for errors, IntelliJ handles that
             logger.warn("Error during checkin", e);
-            if (e instanceof TeamServicesException) {
-                // get localized message in the case of TeamServicesException otherwise the key will print out instead of the error
-                errors.add(new VcsException(LocalizationServiceImpl.getInstance().getExceptionMessage(e)));
-            } else {
-                errors.add(new VcsException(e));
-            }
+            errors.add(TFSVcs.convertToVcsException(e));
         }
 
         return errors;
@@ -172,33 +166,28 @@ public class TFSCheckinEnvironment implements CheckinEnvironment {
     @Nullable
     public List<VcsException> scheduleUnversionedFilesForAddition(final List<? extends VirtualFile> files) {
         final List<VcsException> exceptions = new ArrayList<>();
+        final List<Path> notAddedPaths = files.stream()
+                .map(file -> Paths.get(file.getPath()))
+                .collect(Collectors.toList());
         try {
-            List<Path> pathsToAdd = files.stream()
-                    .map(file -> Paths.get(file.getPath()))
-                    .collect(Collectors.toList());
-            TfvcClient client = TfvcClient.getInstance();
-            List<Path> successfullyAdded = client.addFiles(
+            // the result may also have the directories of the files
+            notAddedPaths.removeAll(TfvcClient.getInstance().addFiles(
                     myVcs.getProject(),
-                    myVcs.getServerContext(false),
-                    pathsToAdd);
-
-            // mark files as dirty so that they refresh in local changes tab
-            for (Path path : successfullyAdded) {
-                final VirtualFile file = VersionControlPath.getVirtualFile(path.toString());
-                if (file != null && file.isValid()) {
-                    TfsFileUtil.markFileDirty(myVcs.getProject(), file);
-                }
-            }
-
-            //check all files were added
-            if (successfullyAdded.size() != pathsToAdd.size()) {
-                // remove all added files from original list of files to add to give us which files weren't added
-                pathsToAdd.removeAll(successfullyAdded);
-                exceptions.add(new VcsException(TfPluginBundle.message(TfPluginBundle.KEY_TFVC_ADD_ERROR, StringUtils.join(pathsToAdd, ", "))));
+                    myVcs.getServerContext(true),
+                    new ArrayList<>(notAddedPaths)));
+            if (!notAddedPaths.isEmpty()) {
+                exceptions.add(new VcsException(TfPluginBundle.message(TfPluginBundle.KEY_TFVC_ADD_ERROR, StringUtils.join(notAddedPaths, ", "))));
             }
         } catch (RuntimeException e) {
             logger.warn("Exception during adding the files", e);
-            exceptions.add(new VcsException(e));
+            exceptions.add(TFSVcs.convertToVcsException(e));
+        }
+
+        // mark files as dirty so that they refresh in local changes tab: some of them may be added in spite of an error
+        for (final VirtualFile file : files) {
+            if (file.isValid()) {
+                TfsFileUtil.markFileDirty(myVcs.getProject(), file);
+            }
         }
         return exceptions;
     }

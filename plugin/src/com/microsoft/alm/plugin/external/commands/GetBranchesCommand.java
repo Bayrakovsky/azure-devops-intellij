@@ -81,12 +81,18 @@ public class GetBranchesCommand extends Command<List<String>> {
                     serverPath = line.trim();
                 }
 
-                if (StringUtils.isNotBlank(line)) {
+                // The other lines are messages, e.g. "[no permission to read this branch item]"
+                if (StringUtils.startsWith(serverPath, SERVER_PATH_PREFIX)) {
                     result.add(serverPath);
                 }
             }
         }
 
         return result;
+    }
+
+    @Override
+    protected boolean isCancellable() {
+        return true;
     }
 }

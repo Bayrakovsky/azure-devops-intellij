@@ -8,10 +8,20 @@ import com.microsoft.alm.plugin.context.ServerContext;
 import com.microsoft.alm.plugin.exceptions.TeamServicesException;
 import com.microsoft.alm.plugin.external.ToolRunner;
 import org.apache.commons.lang.StringUtils;
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * This command  checks in files into TFVC
@@ -25,10 +35,16 @@ public class CheckinCommand extends Command<String> {
 
     private static final String CHECKIN_LINE_PREFIX = "Checking in";
     private static final String CHECKIN_FAILED_MSG = "No files checked in";
+    private static final Pattern CHANGESET_PATTERN = Pattern.compile("^Changeset #(\\d+) checked in", Pattern.MULTILINE);
 
     private final List<String> files;
     private final String comment;
     private final List<Integer> workItemsToAssociate;
+
+    /** File with the comment, if it can't be a part of the command line. */
+    @Nullable
+    private Path commentFile;
+    private boolean isChangesetCreated;
 
     public CheckinCommand(final ServerContext context, final List<String> files, final String comment, final List<Integer> workItemsToAssociate) {
         super("checkin", context);
@@ -45,7 +61,7 @@ public class CheckinCommand extends Command<String> {
             builder.add(file);
         }
         if (StringUtils.isNotEmpty(comment)) {
-            builder.addSwitch("comment", getComment());
+            builder.addSwitch("comment", commentFile == null ? comment : "@" + commentFile);
         }
         if (workItemsToAssociate != null && workItemsToAssociate.size() > 0) {
             builder.addSwitch("associate", getAssociatedWorkItems());
@@ -53,10 +69,36 @@ public class CheckinCommand extends Command<String> {
         return builder;
     }
 
-    // TODO: It would be nice if we could preserve the newlines somehow
-    private String getComment() {
-        // replace newlines with spaces
-        return comment.replace("\r\n", " ").replace("\n", " ");
+    /**
+     * A command is a single line, and a comment starting with "@" is the name of a file with the comment. So a comment
+     * with several lines, or with "@" at its start, has to be passed in such a file.
+     */
+    @Override
+    public String runSynchronously() {
+        if (!StringUtils.containsAny(comment, "\r\n") && !StringUtils.startsWith(comment, "@")) {
+            return super.runSynchronously();
+        }
+
+        try {
+            commentFile = Files.createTempFile("tf-comment", ".txt");
+            Files.write(commentFile, comment.getBytes(StandardCharsets.UTF_8));
+            return super.runSynchronously();
+        } catch (final IOException e) {
+            throw new UncheckedIOException(e);
+        } finally {
+            deleteCommentFile();
+        }
+    }
+
+    private void deleteCommentFile() {
+        if (commentFile != null) {
+            try {
+                Files.deleteIfExists(commentFile);
+            } catch (final IOException e) {
+                logger.warn("Failed to delete the file with the comment", e);
+            }
+            commentFile = null;
+        }
     }
 
     private String getAssociatedWorkItems() {
@@ -95,31 +137,41 @@ public class CheckinCommand extends Command<String> {
      */
     @Override
     public String parseOutput(final String stdout, final String stderr) {
-        // check for failed checkin
-        if (StringUtils.isNotEmpty(stderr)) {
-            logger.error("Checkin failed with the following stdout:\n" + stdout);
-            final String[] output = getLines(stdout);
-            final StringBuilder errorMessage = new StringBuilder();
-            for (int i = 0; i < output.length; i++) {
-                // finding error message by eliminating all other known output lines since we can't parse for the error line itself (it's unknown to us)
-                // TODO: figure out a better way to get the error message instead of parsing
-                if (!isOutputLineExpected(output[i], new String[]{CHECKIN_LINE_PREFIX, CHECKIN_FAILED_MSG}, true)) {
-                    errorMessage.append(output[i]).append("\n");
+        final Matcher changeset = CHANGESET_PATTERN.matcher(stdout);
+        if (changeset.find()) {
+            isChangesetCreated = true;
+            if (StringUtils.isNotBlank(stderr)) {
+                // e.g. the work items couldn't be linked to the changeset
+                logger.warn("Changeset {} is created with problems:\n{}", changeset.group(1), stderr);
+            }
+            return changeset.group(1);
+        }
+
+        // The reason of a failure has no special format, so it's everything that isn't expected in a usual output
+        final Set<String> errorMessage = new LinkedHashSet<>();
+        for (final String output : new String[]{stdout, stderr}) {
+            for (final String line : getLines(output)) {
+                if (!isOutputLineExpected(line, new String[]{CHECKIN_LINE_PREFIX, CHECKIN_FAILED_MSG}, true)) {
+                    errorMessage.add(line);
                 }
             }
-            if (StringUtils.isNotEmpty(errorMessage.toString())) {
-                throw new RuntimeException(StringUtils.chomp(errorMessage.toString()));
-            }
-            // stdout had no error details (e.g. connection-level failures such as "Unknown host" are only
-            // reported on stderr), so surface stderr instead of a generic "unknown error"
-            if (StringUtils.isNotBlank(stderr)) {
-                throw new RuntimeException(StringUtils.chomp(stderr.trim()));
-            }
-            // couldn't figure out error message parsing so returning generic error
-            logger.error("Parsing of the stdout failed to get the error message");
+        }
+
+        if (!errorMessage.isEmpty()) {
+            throw new RuntimeException(StringUtils.join(errorMessage, "\n"));
+        }
+
+        if (StringUtils.isNotEmpty(stderr)) {
+            logger.warn("Check-in failed without a reason. Its output:\n{}", stdout);
             throw new TeamServicesException(TeamServicesException.KEY_ERROR_UNKNOWN);
         }
 
-        return getChangesetNumber(stdout);
+        return StringUtils.EMPTY;
+    }
+
+    @Override
+    public int interpretReturnCode(final int returnCode) {
+        // The code isn't zero if something has failed after the changeset was created
+        return isChangesetCreated ? 0 : returnCode;
     }
 }

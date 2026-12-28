@@ -98,4 +98,9 @@ public class CreateBranchCommand extends Command<String> {
         }
         super.throwIfError(stderr);
     }
+
+    @Override
+    protected boolean isCancellable() {
+        return true;
+    }
 }

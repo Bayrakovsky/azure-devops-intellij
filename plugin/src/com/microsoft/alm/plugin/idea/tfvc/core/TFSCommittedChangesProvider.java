@@ -155,12 +155,11 @@ public class TFSCommittedChangesProvider implements CachingCommittedChangesProvi
         }
 
         final TFSChangeListBuilder tfsChangeListBuilder = new TFSChangeListBuilder(vcs, tfsRepositoryLocation.getWorkspace());
-        // list is in order of newest to oldest so we can assume the next checkin in the list is the actual previous checkin in time
-        for (int i = 0; i < changeSets.size() - 1; i++) {
-            consumer.consume(tfsChangeListBuilder.createChangeList(changeSets.get(i), changeSets.get(i + 1).getIdAsInt(), changeSets.get(i + 1).getDate()));
+        for (final ChangeSet changeSet : changeSets) {
+            // The files are compared with their state right before the changeset. The next checkin in the list may be a wrong
+            // one: the list has a limited size, and the checkins of other users may be hidden by the filter.
+            consumer.consume(tfsChangeListBuilder.createChangeList(changeSet, changeSet.getIdAsInt() - 1, StringUtils.EMPTY));
         }
-        // this is the first checkin to the repo so there is no previous checkin to refer to
-        consumer.consume(tfsChangeListBuilder.createChangeList(changeSets.get(changeSets.size() - 1), 0, StringUtils.EMPTY));
         consumer.finished();
     }
 
@@ -187,7 +186,7 @@ public class TFSCommittedChangesProvider implements CachingCommittedChangesProvi
     }
 
     public int getFormatVersion() {
-        return 1;
+        return 2;
     }
 
     public void writeChangeList(final DataOutput stream, final TFSChangeList list) throws IOException {

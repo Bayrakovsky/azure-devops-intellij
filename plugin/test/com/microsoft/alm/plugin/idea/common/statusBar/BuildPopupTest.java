@@ -96,6 +96,19 @@ public class BuildPopupTest extends IdeaAbstractTest {
                 ((JMenuItem) popup.getSubElements()[4]).getText());
     }
 
+    /** Without a team project there is no page to open. */
+    @Test
+    public void testLinksWithoutTeamProject() {
+        final BuildStatusModel model = BuildStatusModel.create(mock(Project.class),
+                new BuildStatusLookupOperation.BuildStatusResults(
+                        new ServerContextBuilder().uri("https://test.visualstudio.com/").type(ServerContext.Type.VSO).build(),
+                        new ArrayList<BuildStatusLookupOperation.BuildStatusRecord>()));
+
+        final JMenuItem buildsPage = (JMenuItem) new BuildPopup(model).getSubElements()[0];
+
+        Assert.assertFalse(buildsPage.isEnabled());
+    }
+
     @Test
     public void testConstructor_notSignedIn() {
         Project project = mock(Project.class);

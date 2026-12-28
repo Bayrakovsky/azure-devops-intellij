@@ -74,7 +74,12 @@ public class StatusProvider {
         final List<ServerStatusType> types = pendingChange.getChangeTypes();
 
         // check the list of statuses for how to process the pending change
-        if (types.contains(ServerStatusType.ADD)) {
+        if (types.contains(ServerStatusType.BRANCH) && types.contains(ServerStatusType.DELETE)) {
+            // A merge does this if the file was renamed both in the source and in the target, and the target keeps its name.
+            // There is no such file on disk, but the change has to be checked in with the others.
+            return new ServerStatus.ScheduledForDeletion(pendingChange);
+        } else if (types.contains(ServerStatusType.ADD) || types.contains(ServerStatusType.BRANCH)) {
+            // A branch creates a new item, even if it was edited afterwards.
             return new ServerStatus.ScheduledForAddition(pendingChange);
         } else if (types.contains(ServerStatusType.EDIT) && types.contains(ServerStatusType.RENAME)) {
             return new ServerStatus.RenamedCheckedOut(pendingChange);
@@ -86,9 +91,6 @@ public class StatusProvider {
             return new ServerStatus.ScheduledForDeletion(pendingChange);
         } else if (types.contains(ServerStatusType.UNDELETE)) {
             return new ServerStatus.Undeleted(pendingChange);
-        } else if (types.contains(ServerStatusType.BRANCH)) {
-            // treat branch like an addition
-            return new ServerStatus.ScheduledForAddition(pendingChange);
         } else if (types.contains(ServerStatusType.MERGE)) {
             // treat merge like an edit unless the file is gone, then it must have been a delete
             if (Path.fileExists(pendingChange.getLocalItem())) {
@@ -96,10 +98,13 @@ public class StatusProvider {
             } else {
                 return new ServerStatus.ScheduledForDeletion(pendingChange);
             }
+        } else if (types.contains(ServerStatusType.UNKNOWN)) {
+            // E.g. only the encoding was changed. The item has to be shown, otherwise it can't be checked in or undone.
+            return new ServerStatus.CheckedOutForEdit(pendingChange);
         } else if (types.contains(ServerStatusType.LOCK)) {
             return new ServerStatus.Locked(pendingChange);
         } else {
-            logger.error("Unhandled status type: " + Arrays.toString(pendingChange.getChangeTypes().toArray()));
+            logger.warn("Unhandled status type: " + Arrays.toString(pendingChange.getChangeTypes().toArray()));
             return null;
         }
     }

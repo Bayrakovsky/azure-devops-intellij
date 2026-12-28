@@ -21,10 +21,12 @@ package com.microsoft.alm.plugin.idea.tfvc.actions;
 
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.Messages;
+import com.intellij.openapi.util.ThrowableComputable;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vcs.AbstractVcs;
 import com.intellij.openapi.vcs.AbstractVcsHelper;
@@ -46,10 +48,9 @@ import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.List;
+import java.util.Collections;
 
 public abstract class SingleItemAction extends DumbAwareAction {
     protected static final Logger logger = LoggerFactory.getLogger(SingleItemAction.class);
@@ -85,8 +86,7 @@ public abstract class SingleItemAction extends DumbAwareAction {
         final String actionTitle = StringUtil.trimEnd(e.getPresentation().getText(), "...");
         try {
             final SingleItemActionContext actionContext = new SingleItemActionContext(project, localPath);
-            final List<VcsException> errors = new ArrayList<>();
-            ProgressManager.getInstance().runProcessWithProgressSynchronously(() -> {
+            ProgressManager.getInstance().runProcessWithProgressSynchronously((ThrowableComputable<Void, VcsException>) () -> {
                 try {
                     ProgressManager.getInstance().getProgressIndicator().setIndeterminate(true);
                     final ServerContext context = TFSVcs.getInstance(project).getServerContext(true);
@@ -94,16 +94,16 @@ public abstract class SingleItemAction extends DumbAwareAction {
                     actionContext.setItem(item);
                     actionContext.setServerContext(context);
                 } catch (final Throwable t) {
-                    errors.add(TFSVcs.convertToVcsException(t));
+                    throw TFSVcs.convertToVcsException(t);
                 }
-            }, getProgressMessage(), false, project);
-
-            if (!errors.isEmpty()) {
-                AbstractVcsHelper.getInstance(project).showErrors(errors, TFSVcs.TFVC_NAME);
-                return;
-            }
+                return null;
+            }, getProgressMessage(), true, project);
 
             execute(actionContext);
+        } catch (final ProcessCanceledException ex) {
+            logger.info("User canceled");
+        } catch (final VcsException ex) {
+            AbstractVcsHelper.getInstance(project).showErrors(Collections.singletonList(ex), TFSVcs.TFVC_NAME);
         } catch (TfsException ex) {
             Messages.showErrorDialog(project, ex.getMessage(), actionTitle);
         }

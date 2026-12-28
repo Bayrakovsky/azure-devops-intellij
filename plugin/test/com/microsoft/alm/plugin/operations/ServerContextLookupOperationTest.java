@@ -5,8 +5,10 @@ package com.microsoft.alm.plugin.operations;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.util.concurrent.SettableFuture;
+import com.microsoft.alm.core.webapi.CoreHttpClient;
 import com.microsoft.alm.core.webapi.model.TeamProjectCollectionReference;
 import com.microsoft.alm.core.webapi.model.TeamProjectReference;
+import com.microsoft.alm.plugin.AbstractTest;
 import com.microsoft.alm.plugin.authentication.AuthenticationInfo;
 import com.microsoft.alm.plugin.context.ServerContext;
 import com.microsoft.alm.plugin.context.ServerContextBuilder;
@@ -14,15 +16,18 @@ import com.microsoft.alm.plugin.mocks.MockServerContextLookupOperation;
 import com.microsoft.alm.sourcecontrol.webapi.model.GitRepository;
 import org.junit.Assert;
 import org.junit.Test;
+import org.mockito.MockedConstruction;
+import org.mockito.Mockito;
 
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
-public class ServerContextLookupOperationTest {
+public class ServerContextLookupOperationTest extends AbstractTest {
     private final ServerContext context = new ServerContextBuilder().type(ServerContext.Type.TFS).build();
 
     @Test
@@ -43,6 +48,43 @@ public class ServerContextLookupOperationTest {
     @Test(expected = IllegalArgumentException.class)
     public void testConstructor_ScopeNull() {
         new ServerContextLookupOperation(ImmutableList.of(context), null);
+    }
+
+    /** The server returns only the first 100 team projects unless asked for more. */
+    @Test
+    public void allPagesOfTeamProjectsAreLoaded() {
+        final TeamProjectCollectionReference collection = new TeamProjectCollectionReference();
+        collection.setName("collection");
+        final ServerContext context = new ServerContextBuilder().type(ServerContext.Type.TFS)
+                .authentication(new AuthenticationInfo("", "", "", "")).uri(URI.create("http://server")).build();
+        final List<TeamProjectReference> firstPage = Collections.nCopies(100, new TeamProjectReference());
+        final List<TeamProjectReference> secondPage = Collections.singletonList(new TeamProjectReference());
+        final List<ServerContext> found = new ArrayList<>();
+        final ServerContextLookupOperation operation =
+                new ServerContextLookupOperation(ImmutableList.of(context), ServerContextLookupOperation.ContextScope.PROJECT);
+        operation.addListener(new Operation.Listener() {
+            @Override
+            public void notifyLookupStarted() {
+            }
+
+            @Override
+            public void notifyLookupCompleted() {
+            }
+
+            @Override
+            public void notifyLookupResults(final Operation.Results results) {
+                found.addAll(((ServerContextLookupOperation.ServerContextLookupResults) results).getServerContexts());
+            }
+        });
+        try (MockedConstruction<CoreHttpClient> client = Mockito.mockConstruction(CoreHttpClient.class, (mock, settings) -> {
+            Mockito.lenient().when(mock.getProjects()).thenReturn(firstPage);
+            Mockito.lenient().when(mock.getProjects(null, 100, 0)).thenReturn(firstPage);
+            Mockito.lenient().when(mock.getProjects(null, 100, 100)).thenReturn(secondPage);
+        })) {
+            operation.doLookup(context, Collections.singletonList(collection));
+        }
+
+        Assert.assertEquals(101, found.size());
     }
 
     @Test

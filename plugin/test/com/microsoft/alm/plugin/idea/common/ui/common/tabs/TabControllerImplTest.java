@@ -3,6 +3,8 @@
 
 package com.microsoft.alm.plugin.idea.common.ui.common.tabs;
 
+import com.microsoft.alm.plugin.events.ServerEvent;
+import com.microsoft.alm.plugin.events.ServerEventManager;
 import com.microsoft.alm.plugin.idea.IdeaAbstractTest;
 import com.microsoft.alm.plugin.idea.common.ui.common.VcsTabStatus;
 import org.junit.Before;
@@ -32,7 +34,7 @@ public class TabControllerImplTest extends IdeaAbstractTest {
     @Before
     @SuppressWarnings("unchecked")
     public void setUp() {
-        underTest = new TabControllerImpl(mockTab, mockModel, null) {{
+        underTest = new TabControllerImpl(mockTab, mockModel, new ServerEvent[0]) {{
         }};
         Mockito.reset(mockTab);
         Mockito.reset(mockModel);
@@ -78,6 +80,20 @@ public class TabControllerImplTest extends IdeaAbstractTest {
         when(mockModel.getTabStatus()).thenReturn(VcsTabStatus.NOT_TF_GIT_REPO);
         underTest.actionPerformed(new ActionEvent(this, 0, TabForm.CMD_STATUS_LINK));
         verify(mockModel).importIntoTeamServicesGit();
+    }
+
+    @Test
+    public void testDisposedTabIgnoresServerEvents() {
+        final TabControllerImpl controller = new TabControllerImpl(mockTab, mockModel, new ServerEvent[]{ServerEvent.WORK_ITEMS_CHANGED}) {
+        };
+        when(mockModel.getAutoRefresh()).thenReturn(true);
+        ServerEventManager.getInstance().triggerEvent(ServerEvent.WORK_ITEMS_CHANGED, null);
+        verify(mockModel, times(1)).loadData(false);
+
+        controller.dispose();
+        ServerEventManager.getInstance().triggerEvent(ServerEvent.WORK_ITEMS_CHANGED, null);
+
+        verify(mockModel, times(1)).loadData(false);
     }
 
     @Test

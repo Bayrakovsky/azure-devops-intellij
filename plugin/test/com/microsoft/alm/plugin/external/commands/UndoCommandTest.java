@@ -3,11 +3,14 @@
 
 package com.microsoft.alm.plugin.external.commands;
 
+import com.microsoft.alm.helpers.Path;
 import com.microsoft.alm.plugin.external.ToolRunner;
 import org.junit.Assert;
 import org.junit.Test;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 public class UndoCommandTest extends AbstractCommandTest {
@@ -70,6 +73,48 @@ public class UndoCommandTest extends AbstractCommandTest {
         final List<String> filesUndone = cmd.parseOutput(output, "");
         Assert.assertNotNull(filesUndone);
         Assert.assertEquals(4, filesUndone.size());
+    }
+
+    @Test
+    public void undoneFilesAreReturnedWithoutTheKindOfTheirChange() {
+        final UndoCommand cmd = new UndoCommand(null, files);
+
+        final List<String> filesUndone = cmd.parseOutput(
+                "/path/path:\n" +
+                        "Undoing edit: file1.txt\n" +
+                        "Undoing add: file2.txt\n" +
+                        "\n" +
+                        "/path2/path2:\n" +
+                        "Undoing rename, edit: name: with colon.txt\n",
+                "");
+
+        Assert.assertEquals(
+                Arrays.asList(
+                        Path.combine("/path/path", "file1.txt"),
+                        Path.combine("/path/path", "file2.txt"),
+                        Path.combine("/path2/path2", "name: with colon.txt")),
+                filesUndone);
+    }
+
+    @Test
+    public void failureHasItsReason() {
+        final UndoCommand cmd = new UndoCommand(null, files);
+
+        final RuntimeException exception = Assert.assertThrows(RuntimeException.class, () -> cmd.parseOutput(
+                "/path/path:\nUndoing edit: file1.txt\n",
+                "No pending changes were found for /path/path/file2.txt.\n"
+                        + "TF14060: The rename of $/project/1.txt cannot be undone.\n"));
+
+        Assert.assertEquals("TF14060: The rename of $/project/1.txt cannot be undone.", exception.getMessage());
+    }
+
+    @Test
+    public void missingChangesAreNotAFailure() {
+        final UndoCommand cmd = new UndoCommand(null, files);
+
+        Assert.assertEquals(
+                Collections.emptyList(),
+                cmd.parseOutput("", "No pending changes were found for /path/path/file2.txt.\r\n"));
     }
 
     @Test(expected = RuntimeException.class)

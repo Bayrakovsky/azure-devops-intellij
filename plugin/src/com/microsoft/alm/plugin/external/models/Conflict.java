@@ -7,7 +7,10 @@ package com.microsoft.alm.plugin.external.models;
  * Conflict object
  */
 public class Conflict {
-    public enum ConflictType {CONTENT, RENAME, DELETE, DELETE_TARGET, NAME_AND_CONTENT, MERGE, RESOLVED}
+    /**
+     * WRITABLE: the server has a new version of a file, but the local file is not under version control or not checked out.
+     */
+    public enum ConflictType {CONTENT, RENAME, DELETE, DELETE_TARGET, NAME_AND_CONTENT, MERGE, WRITABLE, RESOLVED}
 
     private final String localPath;
     private final ConflictType type;

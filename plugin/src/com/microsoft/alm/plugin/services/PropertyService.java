@@ -14,6 +14,7 @@ public interface PropertyService {
     String PROP_TF_SDK_EULA_ACCEPTED = "tfSdkEulaAccepted";
     String PROP_TFVC_USE_REACTIVE_CLIENT = "tfvcUseReactiveClientV2";
     String PROP_VISUAL_STUDIO_TF_CLIENT_PATH = "visualStudioTfClientPath";
+    String PROP_STAR_REQUEST = "starRequest";
 
     @NotNull
     static PropertyService getInstance() {

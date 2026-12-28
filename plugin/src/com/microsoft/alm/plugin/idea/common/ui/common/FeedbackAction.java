@@ -21,12 +21,14 @@ import java.awt.event.ActionListener;
  * unmaintained Microsoft "Send a Smile / Send a Frown" flow.
  */
 public class FeedbackAction extends AbstractAction {
+    public static final String URL_GITHUB_REPOSITORY =
+            "https://github.com/Bayrakovsky/azure-devops-intellij";
+    public static final String URL_GITHUB_DISCUSSIONS =
+            URL_GITHUB_REPOSITORY + "/discussions";
     private static final String URL_MARKETPLACE_REVIEWS =
             "https://plugins.jetbrains.com/plugin/32811-azure-devops-community/reviews";
     private static final String URL_GITHUB_ISSUES =
-            "https://github.com/Bayrakovsky/azure-devops-intellij/issues";
-    private static final String URL_GITHUB_DISCUSSIONS =
-            "https://github.com/Bayrakovsky/azure-devops-intellij/discussions";
+            URL_GITHUB_REPOSITORY + "/issues";
 
     public FeedbackAction() {
         super(TfPluginBundle.message(TfPluginBundle.KEY_FEEDBACK_DIALOG_TITLE));
@@ -56,6 +58,7 @@ public class FeedbackAction extends AbstractAction {
 
     private JBMenuItem[] createItems() {
         return new JBMenuItem[] {
+                createMenuItem(TfPluginBundle.KEY_FEEDBACK_MENU_STAR, AllIcons.Vcs.Vendors.Github, URL_GITHUB_REPOSITORY),
                 createMenuItem(TfPluginBundle.KEY_FEEDBACK_MENU_RATE, AllIcons.Nodes.Favorite, URL_MARKETPLACE_REVIEWS),
                 createMenuItem(TfPluginBundle.KEY_FEEDBACK_MENU_REPORT_ISSUE, AllIcons.Vcs.Vendors.Github, URL_GITHUB_ISSUES),
                 createMenuItem(TfPluginBundle.KEY_FEEDBACK_MENU_DISCUSSIONS, AllIcons.General.Balloon, URL_GITHUB_DISCUSSIONS)

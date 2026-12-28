@@ -331,6 +331,10 @@ configure(mainProjects) {
         implementation group: 'org.glassfish.jersey.core', name: 'jersey-client', version: '2.28'
         implementation group: 'org.glassfish.jersey.connectors', name: 'jersey-apache-connector', version: '2.28'
         implementation group: 'org.glassfish.jersey.inject', name: 'jersey-hk2', version: '2.28'
+        // Jersey and httpclient-win ask for httpclient 4.5 and older, where parallel NTLM logins (the usual way to sign in to
+        // an on-premises server) break each other now and then with an ArrayIndexOutOfBoundsException.
+        implementation group: 'org.apache.httpcomponents', name: 'httpclient', version: '4.5.14'
+        implementation group: 'org.apache.httpcomponents', name: 'httpcore', version: '4.4.16'
         implementation (group: 'org.apache.httpcomponents', name: 'httpclient-win', version: '4.4.1') {
             exclude group: 'net.java.dev.jna', module: 'jna'
             exclude group: 'net.java.dev.jna', module: 'jna-platform'

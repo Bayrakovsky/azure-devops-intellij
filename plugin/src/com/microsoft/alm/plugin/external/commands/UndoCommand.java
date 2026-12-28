@@ -5,7 +5,6 @@ package com.microsoft.alm.plugin.external.commands;
 
 import com.microsoft.alm.common.utils.ArgumentHelper;
 import com.microsoft.alm.plugin.context.ServerContext;
-import com.microsoft.alm.plugin.exceptions.TeamServicesException;
 import com.microsoft.alm.plugin.external.ToolRunner;
 import org.apache.commons.lang.StringUtils;
 import org.slf4j.Logger;
@@ -13,6 +12,8 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * This command  undoes the changes to the files passed in.
@@ -21,7 +22,8 @@ import java.util.List;
 public class UndoCommand extends Command<List<String>> {
     public static final Logger logger = LoggerFactory.getLogger(UndoCommand.class);
 
-    private static final String UNDO_LINE_PREFIX = "Undoing edit:";
+    /** Examples: "Undoing edit: 1.txt", "Undoing rename, edit: 1.txt". */
+    private static final Pattern UNDONE_FILE_PATTERN = Pattern.compile("^Undoing [^:]+: (.*)$");
     private static final String NO_PENDING_CHANGES_WERE_FOUND = "No pending changes were found for ";
 
     private final List<String> files;
@@ -59,46 +61,30 @@ public class UndoCommand extends Command<List<String>> {
      */
     @Override
     public List<String> parseOutput(final String stdout, final String stderr) {
-        final String[] output = getLines(stdout);
-
-        // check for failure
-        if (StringUtils.isNotEmpty(stderr)) {
-            String[] errorLines = stderr.split("\n");
-            boolean hasUnknownError = false;
-
-            for (String errorLine : errorLines) {
-                // No pending changes isn't an error: we'll just return empty list for this case.
-                if (errorLine.startsWith(NO_PENDING_CHANGES_WERE_FOUND)) {
-                    logger.warn(errorLine);
-                } else {
-                    hasUnknownError = true;
-                    break;
-                }
+        final List<String> errors = new ArrayList<>();
+        for (final String line : getLines(stderr)) {
+            // No pending changes isn't an error: we'll just return empty list for this case.
+            if (line.startsWith(NO_PENDING_CHANGES_WERE_FOUND)) {
+                logger.warn(line);
+            } else if (StringUtils.isNotEmpty(line)) {
+                errors.add(line);
             }
+        }
 
-            if (hasUnknownError) {
-                logger.error("Undo failed with the following stderr: " + stderr);
-                for (String s : output) {
-                    // finding error message by eliminating all other known output lines since we can't parse for the error line itself (it's unknown to us)
-                    if (StringUtils.isNotEmpty(s) && isOutputLineExpected(s, new String[]{UNDO_LINE_PREFIX}, true)) {
-                        throw new RuntimeException(s);
-                    }
-                }
-                // couldn't figure out error message parsing so returning generic error
-                logger.error("Parsing of the stdout failed to get the error message");
-                throw new TeamServicesException(TeamServicesException.KEY_ERROR_UNKNOWN);
-            }
+        if (!errors.isEmpty()) {
+            throw new RuntimeException(StringUtils.join(errors, "\n"));
         }
 
         final List<String> filesUndone = new ArrayList<>();
 
         // parse output for directory paths and file names to combine
         String path = StringUtils.EMPTY;
-        for (String s : output) {
-            if (isFilePath(s)) {
-                path = s;
-            } else if (StringUtils.isNotEmpty(s)) {
-                filesUndone.add(getFilePath(path, s, "")); //TODO: Need to pass in the path root
+        for (final String line : getLines(stdout)) {
+            final Matcher undoneFile = UNDONE_FILE_PATTERN.matcher(line);
+            if (undoneFile.matches()) {
+                filesUndone.add(getFilePath(path, undoneFile.group(1), StringUtils.EMPTY));
+            } else if (isFolderLine(line)) {
+                path = line;
             }
         }
 

@@ -26,6 +26,7 @@ import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
 
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.function.Supplier;
 
@@ -106,6 +107,44 @@ public class TfvcRootCheckerTests extends IdeaAbstractTest {
     }
 
     @Test
+    public void isRootTestServiceDirectories() throws Exception {
+        try (var ignored = mockTfToolPath("tf.cmd")) {
+            Assert.assertFalse(checker.isRoot("/project/.tf"));
+            Assert.assertFalse(checker.isRoot("/project/$tf/0"));
+            Assert.assertFalse(checker.isRoot("/project/.tf1"));
+        }
+    }
+
+    /** The platform asks about every directory of a project, so an ordinary name must not lead to an exception. */
+    @Test
+    public void isRootTestDirectoryWithTfInItsName() throws Exception {
+        Path path = FileSystemTestUtil.createTempFileSystem("Company.Tfs/").resolve("Company.Tfs");
+        try (var ignored1 = mockTfToolPath("tf.cmd");
+             var ignored2 = mockPartialWorkspace(path, null)) {
+            Assert.assertFalse(checker.isRoot(path.toString()));
+        }
+    }
+
+    @Test
+    public void isRootTestWithCloakedFolder() throws Exception {
+        Path path = FileSystemTestUtil.createTempFileSystem("$tf/");
+        TfsWorkspaceMapping cloaked = new TfsWorkspaceMapping(
+                new TfsLocalPath(""),
+                new TfsServerPath("server", "$/project/archive"),
+                true);
+        TfsWorkspaceMapping mapped = new TfsWorkspaceMapping(
+                new TfsLocalPath(path.toString()),
+                new TfsServerPath("server", "$/project"),
+                false);
+        TfsDetailedWorkspaceInfo workspace =
+                new TfsDetailedWorkspaceInfo(Arrays.asList(cloaked, mapped), "server", "name");
+        try (var ignored1 = mockTfToolPath("tf.cmd");
+             var ignored2 = mockPartialWorkspace(path, workspace)) {
+            Assert.assertTrue(checker.isRoot(path.toString()));
+        }
+    }
+
+    @Test
     public void isRootTestNoWorkspace() throws Exception {
         Path path = FileSystemTestUtil.createTempFileSystem("$tf/");
         try (var ignored1 = mockTfToolPath("tf.cmd");
@@ -142,7 +181,7 @@ public class TfvcRootCheckerTests extends IdeaAbstractTest {
     @Test
     public void isRootTestEulaNotAcceptedIsPassedToGuard() throws Exception {
         Path path = FileSystemTestUtil.createTempFileSystem("$tf/");
-        var eulaNotAccepted = new ToolEulaNotAcceptedException(LicenseKind.TfsSdk, "EULA not accepted");
+        var eulaNotAccepted = new ToolEulaNotAcceptedException(LicenseKind.TfsSdk);
         try (var ignored1 = mockTfToolPath("tf.cmd");
              var ignored2 = mockPartialWorkspaceThrows(path, eulaNotAccepted);
              var eulaDialogStatic = Mockito.mockStatic(EULADialog.class)) {
@@ -156,6 +195,21 @@ public class TfvcRootCheckerTests extends IdeaAbstractTest {
 
             Assert.assertFalse(checker.isRoot(path.toString()));
             eulaDialogStatic.verify(() -> EULADialog.executeWithGuard(any(), any()));
+        }
+    }
+
+    /**
+     * The IDE reports any exception thrown from the checker as an error of the plugin.
+     */
+    @Test
+    public void isRootTestDeclinedLicense() throws Exception {
+        Path path = FileSystemTestUtil.createTempFileSystem("$tf/");
+        try (var ignored1 = mockTfToolPath("tf.cmd");
+             var eulaDialogStatic = Mockito.mockStatic(EULADialog.class)) {
+            eulaDialogStatic.when(() -> EULADialog.executeWithGuard(any(), any()))
+                    .thenThrow(new ToolEulaNotAcceptedException(LicenseKind.TfsSdk));
+
+            Assert.assertFalse(checker.isRoot(path.toString()));
         }
     }
 

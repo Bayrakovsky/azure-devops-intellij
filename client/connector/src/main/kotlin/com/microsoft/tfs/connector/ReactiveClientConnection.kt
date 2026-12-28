@@ -53,8 +53,8 @@ class ReactiveClientConnection(val lifetime: LifetimeDefinition, private val sch
         }
 
     fun waitForReadyAsync(collection: TfsCollection): CompletionStage<Void> =
-        queueFutureAsync {
-            collection.isReady.whenTrue(lifetime) { complete(null) }
+        queueFutureAsync { lt ->
+            collection.isReady.whenTrue(lt) { complete(null) }
         }
 
     fun getPendingChangesAsync(
@@ -109,13 +109,12 @@ class ReactiveClientConnection(val lifetime: LifetimeDefinition, private val sch
             collection.checkoutFilesForEdit.start(TfvcCheckoutParameters(filePaths, recursive)).pipeTo(lt, this)
         }
 
-    fun renameFileAsync(
+    fun renameFilesAsync(
         collection: TfsCollection,
-        oldPath: TfsLocalPath,
-        newPath: TfsLocalPath
-    ): CompletionStage<Boolean> =
+        items: List<TfvcRenameItem>
+    ): CompletionStage<TfvcRenameResult> =
         queueFutureAsync { lt ->
-            collection.renameFile.start(TfvcRenameRequest(oldPath, newPath)).pipeTo(lt, this)
+            collection.renameFiles.start(items).pipeTo(lt, this)
         }
 
     fun getBasicWorkspaceInfoAsync(workspacePath: TfsLocalPath): CompletionStage<TfsWorkspaceInfo?> =

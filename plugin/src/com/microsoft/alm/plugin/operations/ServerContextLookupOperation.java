@@ -13,6 +13,7 @@ import com.microsoft.alm.plugin.authentication.AuthHelper;
 import com.microsoft.alm.plugin.context.ServerContext;
 import com.microsoft.alm.plugin.context.ServerContextBuilder;
 import com.microsoft.alm.plugin.context.ServerContextManager;
+import com.microsoft.alm.plugin.context.TeamProjects;
 import com.microsoft.alm.plugin.context.soap.CatalogService;
 import com.microsoft.alm.plugin.exceptions.TeamServicesException;
 import com.microsoft.alm.sourcecontrol.webapi.GitHttpClient;
@@ -180,7 +181,7 @@ public class ServerContextLookupOperation extends Operation {
             try {
                 if (resultScope == ContextScope.PROJECT) {
                     final CoreHttpClient client = new CoreHttpClient(context.getClient(), collectionURI);
-                    final List<TeamProjectReference> projects = client.getProjects();
+                    final List<TeamProjectReference> projects = TeamProjects.getAll(client);
                     logger.debug("doLookup: found {} projects in collection: {} on server: {}.", projects.size(), teamProjectCollectionReference.getName(), context.getUri().toString());
                     addTeamProjectResults(projects, context, teamProjectCollectionReference);
                 } else {

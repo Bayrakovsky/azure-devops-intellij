@@ -7,7 +7,10 @@ package com.microsoft.alm.plugin.services;
  * This service indicates if an http proxy is being used and provides authentication details if needed.
  */
 public interface HttpProxyService {
-    boolean useHttpProxy();
+    /**
+     * @param serverUri the address to connect to: some addresses may be excluded from the use of the proxy.
+     */
+    boolean useHttpProxy(String serverUri);
     boolean isAuthenticationRequired();
     String getProxyURL();
     String getProxyHost();

@@ -16,12 +16,14 @@ import com.microsoft.alm.plugin.authentication.AuthenticationInfo;
 import com.microsoft.alm.plugin.context.ServerContext;
 import com.microsoft.alm.plugin.context.ServerContextManager;
 import com.microsoft.alm.plugin.external.exceptions.ToolAuthenticationException;
+import com.microsoft.alm.plugin.external.exceptions.ToolException;
 import com.microsoft.alm.plugin.external.models.Server;
 import com.microsoft.alm.plugin.external.models.Workspace;
 import com.microsoft.alm.plugin.external.utils.CommandUtils;
 import com.microsoft.alm.plugin.external.utils.WorkspaceHelper;
 import com.microsoft.alm.plugin.idea.IdeaAbstractTest;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
+import com.microsoft.alm.plugin.idea.common.services.LocalizationServiceImpl;
 import com.microsoft.alm.plugin.idea.common.ui.common.mocks.MockObserver;
 import com.microsoft.alm.plugin.idea.common.ui.common.treetable.ContentProvider;
 import com.microsoft.alm.plugin.idea.common.utils.IdeaHelper;
@@ -41,7 +43,10 @@ import java.util.Collections;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
@@ -365,18 +370,51 @@ public class ManageWorkspacesModelTest extends IdeaAbstractTest {
     }
 
     @Test
-    public void testServerWorkspaceContentProvider_getRoots() {
+    public void testServerWorkspaceContentProvider_getRoots() throws VcsException {
         List<Server> servers = ImmutableList.of(server, new Server("server2", Collections.EMPTY_LIST), new Server("aServer",
                 ImmutableList.of(new Workspace("server3", "workspace2", "computerName",
                         "ownerName", "comment for workspace", ImmutableList.of(new Workspace.Mapping("$/root", "/local/path/directory", false))))));
         ContentProvider<Object> provider = manageWorkspacesModel.getContextProvider();
         when(CommandUtils.getAllWorkspaces(null)).thenReturn(servers);
+        runWithProgress();
 
         Object[] returnedList = provider.getRoots().toArray();
         assertEquals(3, returnedList.length);
         assertEquals("aServer", ((Server) returnedList[0]).getName());
         assertEquals(server.getName(), ((Server) returnedList[1]).getName());
         assertEquals("server2", ((Server) returnedList[2]).getName());
+    }
+
+    @Test
+    public void testServerWorkspaceContentProvider_getRootsFails() throws VcsException {
+        when(CommandUtils.getAllWorkspaces(null)).thenThrow(new ToolException(ToolException.KEY_TF_HOME_NOT_SET));
+        runWithProgress();
+
+        assertTrue(manageWorkspacesModel.getContextProvider().getRoots().isEmpty());
+
+        messagesStatic.verify(() -> Messages.showErrorDialog(mockProject, getMessage(ToolException.KEY_TF_HOME_NOT_SET),
+                TfPluginBundle.message(TfPluginBundle.KEY_TFVC_MANAGE_WORKSPACES_LOAD_ERROR_TITLE)));
+    }
+
+    @Test
+    public void testReloadWorkspaces_errorIsLocalized() {
+        when(mockServerContextManager.getAuthenticationInfo(server.getName(), true)).thenReturn(mock(AuthenticationInfo.class));
+        commandUtilsStatic.when(() -> CommandUtils.refreshWorkspacesForServer(any(), any()))
+                .thenThrow(new ToolException(ToolException.KEY_TF_HOME_NOT_SET));
+
+        final VcsException error = assertThrows(VcsException.class, () -> manageWorkspacesModel.reloadWorkspaces(server));
+
+        assertEquals(getMessage(ToolException.KEY_TF_HOME_NOT_SET), error.getMessage());
+    }
+
+    private static String getMessage(final String toolExceptionKey) {
+        return LocalizationServiceImpl.getInstance().getExceptionMessage(new ToolException(toolExceptionKey));
+    }
+
+    @SuppressWarnings("unchecked")
+    private void runWithProgress() throws VcsException {
+        when(mockProgressManager.runProcessWithProgressSynchronously(any(ThrowableComputable.class), any(), anyBoolean(), eq(mockProject)))
+                .thenAnswer(invocation -> invocation.<ThrowableComputable<?, ?>>getArgument(0).compute());
     }
 
     @Test

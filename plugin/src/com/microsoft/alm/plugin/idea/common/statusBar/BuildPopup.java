@@ -106,6 +106,8 @@ public class BuildPopup extends JBPopupMenu {
         }
 
         final JMenuItem queueBuildItem = new JMenuItem(menuText);
+        // there is no page to open if the team project is unknown
+        queueBuildItem.setEnabled(url != null);
         queueBuildItem.addActionListener(new ActionListener() {
             @Override
             public void actionPerformed(final ActionEvent e) {

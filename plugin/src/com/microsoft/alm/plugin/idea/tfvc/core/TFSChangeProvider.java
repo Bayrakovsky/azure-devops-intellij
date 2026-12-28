@@ -19,9 +19,11 @@
 
 package com.microsoft.alm.plugin.idea.tfvc.core;
 
+import com.intellij.openapi.diagnostic.ControlFlowException;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vcs.FilePath;
+import com.intellij.openapi.vcs.VcsException;
 import com.intellij.openapi.vcs.changes.ChangeListManager;
 import com.intellij.openapi.vcs.changes.ChangeListManagerGate;
 import com.intellij.openapi.vcs.changes.ChangeProvider;
@@ -33,12 +35,11 @@ import com.microsoft.alm.plugin.external.models.PendingChange;
 import com.microsoft.alm.plugin.idea.tfvc.core.tfs.RootsCollection;
 import com.microsoft.alm.plugin.idea.tfvc.core.tfs.StatusProvider;
 import com.microsoft.alm.plugin.idea.tfvc.core.tfs.TFVCUtil;
-import org.apache.commons.lang3.StringUtils;
 import org.jetbrains.annotations.NotNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.Collections;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -68,7 +69,7 @@ public class TFSChangeProvider implements ChangeProvider {
     public void getChanges(@NotNull final VcsDirtyScope dirtyScope,
                            @NotNull final ChangelistBuilder builder,
                            @NotNull final ProgressIndicator progress,
-                           @NotNull final ChangeListManagerGate addGate) {
+                           @NotNull final ChangeListManagerGate addGate) throws VcsException {
         Project project = myVcs.getProject();
         if (project.isDisposed()) {
             return;
@@ -92,24 +93,34 @@ public class TFSChangeProvider implements ChangeProvider {
             return;
         }
 
-        final List<String> pathsToProcess = TFVCUtil.filterValidTFVCPaths(project, roots);
-        if (pathsToProcess.isEmpty()) {
-            return;
-        }
-
-        List<PendingChange> changes;
         try {
-            ServerContext serverContext = myVcs.getServerContext(true);
-            changes = TfvcClient.getInstance().getStatusForFiles(project, serverContext, pathsToProcess);
-        } catch (final Throwable t) {
-            logger.error("Failed to get changes from command line. roots=" + StringUtils.join(pathsToProcess, ", "), t);
-            changes = Collections.emptyList();
-        }
+            final List<String> pathsToProcess = TFVCUtil.filterValidTFVCPaths(project, roots);
+            if (pathsToProcess.isEmpty()) {
+                return;
+            }
 
-        // for each change, find out the status of the changes and then add to the list
-        final ChangelistBuilderStatusVisitor changelistBuilderStatusVisitor = new ChangelistBuilderStatusVisitor(project, builder);
-        for (final PendingChange change : changes) {
-            StatusProvider.visitByStatus(changelistBuilderStatusVisitor, change);
+            final ServerContext serverContext = myVcs.getServerContext(true);
+            final List<PendingChange> changes =
+                    TfvcClient.getInstance().getStatusForFiles(project, serverContext, pathsToProcess);
+            if (changes == null) {
+                logger.warn("No status is available until the license agreement of the TFVC client is accepted");
+                return;
+            }
+
+            // for each change, find out the status of the changes and then add to the list
+            final ChangelistBuilderStatusVisitor changelistBuilderStatusVisitor = new ChangelistBuilderStatusVisitor(project, builder);
+            for (final PendingChange change : changes) {
+                StatusProvider.visitByStatus(changelistBuilderStatusVisitor, change);
+            }
+        } catch (final RuntimeException e) {
+            if (e instanceof ControlFlowException) {
+                throw e;
+            }
+
+            // Reporting no changes instead would hide the existing ones. In this case the platform keeps them and shows
+            // the reason of the failure next to them.
+            logger.warn("Failed to get changes for " + Arrays.toString(roots.toArray()), e);
+            throw TFSVcs.convertToVcsException(e);
         }
     }
 }

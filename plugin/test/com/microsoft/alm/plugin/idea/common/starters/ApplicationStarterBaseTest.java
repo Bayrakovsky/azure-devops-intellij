@@ -3,11 +3,13 @@
 
 package com.microsoft.alm.plugin.idea.common.starters;
 
+import com.intellij.ide.CliResult;
 import com.intellij.openapi.application.Application;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.microsoft.alm.plugin.idea.IdeaAbstractTest;
 import com.microsoft.alm.plugin.idea.common.settings.TeamServicesSettingsService;
+import kotlin.coroutines.Continuation;
 import org.apache.commons.lang.StringUtils;
 import org.junit.Assert;
 import org.junit.Before;
@@ -27,6 +29,9 @@ public class ApplicationStarterBaseTest extends IdeaAbstractTest {
     public final String URI_MINUS_PREFIX = "checkout/?url=https://laa018-test.visualstudio.com/DefaultCollection/_git/TestProject&EncFormat=UTF8";
     public final String VALID_GIT_URL = "https://organization.visualstudio.com/DefaultCollection/_git/TestProject";
     public final String SUB_COMMAND = "checkout";
+    private static final String FAILING_SUB_COMMAND = "fail";
+    private static final String FAILURE = "The command has failed";
+    private static final String USAGE = "Usage of the command";
 
     public List<String> processCommandArgs = Collections.emptyList();
     public String processUriArgs = StringUtils.EMPTY;
@@ -42,11 +47,14 @@ public class ApplicationStarterBaseTest extends IdeaAbstractTest {
     public ApplicationStarterBase starterBase = new ApplicationStarterBase() {
         @Override
         public String getUsageMessage() {
-            return null;
+            return USAGE;
         }
 
         @Override
         protected void processCommand(final List<String> args) throws RuntimeException {
+            if (args.contains(FAILING_SUB_COMMAND)) {
+                throw new RuntimeException(FAILURE);
+            }
             processCommandArgs = args;
         }
 
@@ -55,6 +63,9 @@ public class ApplicationStarterBaseTest extends IdeaAbstractTest {
             processUriArgs = uri;
         }
     };
+
+    @Mock
+    private Continuation<CliResult> mockContinuation;
 
     @Mock
     private MockedStatic<FileDocumentManager> fileDocumentManager;
@@ -106,6 +117,38 @@ public class ApplicationStarterBaseTest extends IdeaAbstractTest {
         starterBase.main(args);
         Assert.assertEquals(URI_MINUS_PREFIX, processUriArgs);
         Assert.assertEquals(Collections.emptyList(), processCommandArgs);
+    }
+
+    @Test
+    public void testRunningIdeUriArgs() {
+        Assert.assertEquals(CliResult.OK, processExternalCommandLine(ApplicationStarterBase.VSTS_COMMAND, URI_ARG));
+        Assert.assertEquals(URI_MINUS_PREFIX, processUriArgs);
+        Assert.assertEquals(Collections.emptyList(), processCommandArgs);
+    }
+
+    @Test
+    public void testRunningIdeCommandArgs() {
+        Assert.assertEquals(CliResult.OK, processExternalCommandLine(ApplicationStarterBase.VSTS_COMMAND, SUB_COMMAND, VALID_GIT_URL));
+        Assert.assertEquals(Arrays.asList(SUB_COMMAND, VALID_GIT_URL), processCommandArgs);
+        Assert.assertEquals(StringUtils.EMPTY, processUriArgs);
+    }
+
+    @Test
+    public void testRunningIdeWrongArgs() {
+        final CliResult result = (CliResult) processExternalCommandLine(ApplicationStarterBase.VSTS_COMMAND);
+        Assert.assertEquals(1, result.exitCode());
+        Assert.assertEquals(USAGE, result.message());
+    }
+
+    @Test
+    public void testRunningIdeFailure() {
+        final CliResult result = (CliResult) processExternalCommandLine(ApplicationStarterBase.VSTS_COMMAND, FAILING_SUB_COMMAND);
+        Assert.assertEquals(1, result.exitCode());
+        Assert.assertTrue(result.message(), result.message().contains(FAILURE));
+    }
+
+    private Object processExternalCommandLine(final String... args) {
+        return starterBase.processExternalCommandLine(Arrays.asList(args), null, mockContinuation);
     }
 
     @Test

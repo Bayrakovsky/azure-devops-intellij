@@ -78,7 +78,7 @@ public class TfsFileRevision implements VcsFileRevision {
 
     @Override
     public byte[] loadContent() throws IOException, VcsException {
-        return content = createContentRevision().doGetContent();
+        return content = createContentRevision().getContentAsBytes();
     }
 
     @Nullable

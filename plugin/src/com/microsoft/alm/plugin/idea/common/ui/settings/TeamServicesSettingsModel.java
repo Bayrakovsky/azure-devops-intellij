@@ -17,6 +17,7 @@ import com.microsoft.alm.plugin.context.ServerContextManager;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
 import com.microsoft.alm.plugin.idea.common.ui.common.AbstractModel;
 import com.microsoft.alm.plugin.idea.common.ui.common.ServerContextTableModel;
+import com.microsoft.alm.plugin.idea.common.utils.IdeaHelper;
 import org.apache.commons.lang.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -86,6 +87,9 @@ public class TeamServicesSettingsModel extends AbstractModel {
                 repoName = context.getGitRepository().getName();
             } else if (context.getTeamProjectReference() != null && context.getTeamProjectReference().getName() != null) {
                 repoName = context.getTeamProjectReference().getName();
+            } else if (context.getTeamProjectCollectionReference() != null) {
+                // the workspace is mapped to the root of the collection
+                repoName = StringUtils.EMPTY;
             } else {
                 continue;
             }
@@ -166,7 +170,7 @@ public class TeamServicesSettingsModel extends AbstractModel {
                     public void run(final ProgressIndicator indicator) {
                         logger.info("Updating passwords for user. Selected: " + contexts.size());
                         ServerContextManager.getInstance().updateServerContextsAuthInfo(contexts);
-                        populateContextTable();
+                        IdeaHelper.runOnUIThread(() -> populateContextTable());
                     }
                 };
                 updateAuthTask.queue();

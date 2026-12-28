@@ -109,6 +109,22 @@ public class TfGitHttpAuthDataProviderTest extends IdeaAbstractTest {
     }
 
     @Test
+    public void testAuthDataWithSshRemote() {
+        GitRemote sshRemote = Mockito.mock(GitRemote.class);
+        when(sshRemote.getFirstUrl()).thenReturn("git@ssh.dev.azure.com:v3/other/myproject1/myproject1");
+
+        GitRemote httpsRemote = Mockito.mock(GitRemote.class);
+        when(httpsRemote.getFirstUrl()).thenReturn("https://dev.azure.com/username/myproject2/_git/myproject2");
+
+        when(TfGitHelper.getTfGitRemotes(any(Project.class))).thenReturn(Arrays.asList(sshRemote, httpsRemote));
+
+        // Git asks for a password only for the HTTPS remote
+        AuthData result = authDataProvider.getAuthData(project, "https://dev.azure.com");
+
+        assertAuthenticationInfoEquals(authenticationInfo, result);
+    }
+
+    @Test
     public void testAuthDataWithTwoRemotesDifferentOrganizations() {
         GitRemote gitRemote1 = Mockito.mock(GitRemote.class);
         when(gitRemote1.getFirstUrl()).thenReturn("https://dev.azure.com/username1/myproject1/_git/myproject1");

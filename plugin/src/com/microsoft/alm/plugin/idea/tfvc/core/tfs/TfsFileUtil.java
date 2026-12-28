@@ -28,12 +28,13 @@ import com.intellij.openapi.vcs.FileStatus;
 import com.intellij.openapi.vcs.FileStatusManager;
 import com.intellij.openapi.vcs.actions.VcsContextFactory;
 import com.intellij.openapi.vcs.changes.VcsDirtyScopeManager;
+import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VfsUtil;
 import com.intellij.openapi.vfs.VirtualFile;
-import com.intellij.openapi.vfs.VirtualFileManager;
 import com.intellij.openapi.vfs.newvfs.RefreshQueue;
 import com.microsoft.alm.common.utils.ArgumentHelper;
 import com.microsoft.alm.plugin.external.models.Workspace;
+import com.microsoft.alm.plugin.external.utils.WorkspaceHelper;
 import com.microsoft.alm.plugin.idea.tfvc.exceptions.TfsException;
 import com.microsoft.alm.plugin.versioncontrol.path.LocalPath;
 import com.microsoft.alm.plugin.versioncontrol.path.ServerPath;
@@ -42,6 +43,7 @@ import com.microsoft.tfs.model.connector.TfsPath;
 import com.microsoft.tfs.model.connector.TfsServerPath;
 import org.apache.commons.lang.StringUtils;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -60,6 +62,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.stream.Collectors;
 
 // TODO review usage of getFilePath(), getVirtualFile()
 
@@ -95,6 +98,25 @@ public class TfsFileUtil {
             return ((TfsServerPath) path).getPath();
         else
             throw new RuntimeException("Unknown path type: " + path);
+    }
+
+    /**
+     * Removes the items located inside of the other ones: TFVC deletes a directory with everything in it, and fails to
+     * delete an item after its parent.
+     */
+    public static List<TfsPath> withoutNestedItems(final Collection<? extends TfsPath> items) {
+        return items.stream()
+                .distinct()
+                .filter(item -> items.stream().noneMatch(parent -> isInside(item, parent)))
+                .collect(Collectors.toList());
+    }
+
+    private static boolean isInside(final TfsPath item, final TfsPath parent) {
+        if (item instanceof TfsServerPath && parent instanceof TfsServerPath) {
+            return StringUtils.startsWithIgnoreCase(getPathItem(item), getPathItem(parent) + "/");
+        }
+        return item instanceof TfsLocalPath && parent instanceof TfsLocalPath
+                && FileUtil.isAncestor(getPathItem(parent), getPathItem(item), true);
     }
 
     public static boolean isServerItem(final String itemPath) {
@@ -226,43 +248,49 @@ public class TfsFileUtil {
         refreshAndMarkDirty(project, VfsUtil.toVirtualFileArray(roots), async);
     }
 
+    /**
+     * Must not be called under a read lock: items unknown to the IDE are looked up on the disk.
+     */
     public static void refreshAndInvalidate(final Project project, final FilePath[] roots, boolean async) {
-        VirtualFile[] files = new VirtualFile[roots.length];
-        for (int i = 0; i < roots.length; i++) {
-            files[i] = roots[i].getVirtualFile();
+        final List<VirtualFile> files = new ArrayList<VirtualFile>(roots.length);
+        for (final FilePath root : roots) {
+            final VirtualFile file = findFile(root);
+            if (file != null) {
+                files.add(file);
+            } else {
+                logger.warn("Nothing to refresh, the item does not exist: " + root.getPath());
+            }
         }
         refreshAndMarkDirty(project, files, async);
+    }
+
+    @Nullable
+    private static VirtualFile findFile(final FilePath path) {
+        final VirtualFile file = path.getVirtualFile();
+        return file != null ? file : LocalFileSystem.getInstance().refreshAndFindFileByPath(path.getPath());
     }
 
     public static void refreshAndMarkDirty(final Project project, final VirtualFile[] roots, boolean async) {
         RefreshQueue.getInstance().refresh(async, true, new Runnable() {
             public void run() {
+                if (project.isDisposed()) {
+                    return;
+                }
                 for (VirtualFile root : roots) {
-                    try {
-                        ArgumentHelper.checkNotNull(root, "root");
-                        VcsDirtyScopeManager.getInstance(project).dirDirtyRecursively(root);
-                    } catch (IllegalArgumentException e) {
-                        logger.error("Assertion failure: root is null", e);
-                        throw e;
-                    } catch (RuntimeException e) {
-                        logger.error("RuntimeException while checking for dirty files", e);
-                        throw e;
-                    }
+                    VcsDirtyScopeManager.getInstance(project).dirDirtyRecursively(root);
                 }
             }
         }, roots);
     }
 
+    /**
+     * Makes the IDE load the current content of the file. Must not be called under a read lock.
+     */
     public static void refreshAndFindFile(final FilePath path) {
-        ApplicationManager.getApplication().invokeAndWait(new Runnable() {
-            public void run() {
-                ApplicationManager.getApplication().runWriteAction(new Runnable() {
-                    public void run() {
-                        VirtualFileManager.getInstance().refreshAndFindFileByUrl(path.getPath());
-                    }
-                });
-            }
-        });
+        final VirtualFile file = findFile(path);
+        if (file != null) {
+            file.refresh(false, false);
+        }
     }
 
     public static void setFileContent(final @NotNull File destination, final @NotNull ContentWriter contentWriter)
@@ -408,20 +436,41 @@ public class TfsFileUtil {
                 continue;
             }
 
-            if (ServerPath.isChild(mapping.getServerPath(), serverPath, checkForIllegalDollar) && mapping.getServerPath().length() > mappingLength) {
+            final String mappingServerItem = getServerFolder(mapping);
+            if (ServerPath.isChild(mappingServerItem, serverPath, checkForIllegalDollar) && mappingServerItem.length() > mappingLength) {
                 // This is the closest new mapping.
                 foundMapping = mapping;
-                mappingLength = mapping.getServerPath().length();
+                mappingLength = mappingServerItem.length();
             }
         }
 
-        if (foundMapping != null) {
-            final String localPath = foundMapping.isCloaked() ? null :
-                    ServerPath.makeLocal(serverPath, foundMapping.getServerPath(), foundMapping.getLocalPath(), checkForIllegalDollar);
-            return localPath;
+        if (foundMapping != null && !foundMapping.isCloaked() && isDeepEnough(foundMapping, serverPath)) {
+            return ServerPath.makeLocal(serverPath, getServerFolder(foundMapping), foundMapping.getLocalPath(), checkForIllegalDollar);
         }
 
         return null;
+    }
+
+    /**
+     * @return the server folder of the mapping without the suffix of a one-level mapping ("$/folder" for "$/folder/*")
+     */
+    private static String getServerFolder(final Workspace.Mapping mapping) {
+        final String serverPath = mapping.getServerPath();
+        if (!WorkspaceHelper.isOneLevelMapping(serverPath)) {
+            return serverPath;
+        }
+
+        final String folder = StringUtils.removeEnd(serverPath, WorkspaceHelper.ONE_LEVEL_MAPPING_SUFFIX);
+        return ServerPath.ROOT_NAME_ONLY.equals(folder) ? ServerPath.ROOT : folder;
+    }
+
+    /**
+     * @return whether the mapping contains the item that is under its server folder. A one-level mapping contains only
+     * the folder itself and its direct children.
+     */
+    private static boolean isDeepEnough(final Workspace.Mapping mapping, final String serverPath) {
+        return !WorkspaceHelper.isOneLevelMapping(mapping.getServerPath())
+                || StringUtils.countMatches(serverPath, "/") <= StringUtils.countMatches(mapping.getServerPath(), "/");
     }
 
     /**
@@ -466,10 +515,10 @@ public class TfsFileUtil {
 
         if (foundMapping != null) {
             final String mappingLocalItem = foundMapping.getLocalPath();
-            final String mappingServerItem = foundMapping.getServerPath();
+            final String mappingServerItem = getServerFolder(foundMapping);
 
             final String serverPath = LocalPath.makeServer(localPath, mappingLocalItem, mappingServerItem);
-            boolean isCloaked = false;
+            boolean isCloaked = !isDeepEnough(foundMapping, serverPath);
 
             /*
              * We have the server path for the local path, but the server path

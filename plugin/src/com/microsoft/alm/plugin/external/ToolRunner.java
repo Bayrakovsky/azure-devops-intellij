@@ -3,6 +3,7 @@
 
 package com.microsoft.alm.plugin.external;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.util.concurrent.SettableFuture;
 import com.microsoft.alm.common.utils.ArgumentHelper;
 import com.microsoft.alm.plugin.authentication.AuthenticationInfo;
@@ -13,6 +14,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -24,6 +26,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -47,6 +50,12 @@ public class ToolRunner {
      */
     public interface Listener {
         void processStandardOutput(final String line);
+
+        /**
+         * Gets the bytes of the standard output as is, before they are split to lines.
+         */
+        default void processStandardOutput(final byte[] buffer, final int offset, final int length) {
+        }
 
         void processStandardError(final String line);
 
@@ -198,6 +207,14 @@ public class ToolRunner {
         return null;
     }
 
+    /**
+     * Tells whether the process was started successfully and is still alive. If it isn't, there will be no more calls of
+     * the listeners.
+     */
+    public boolean isRunning() {
+        return toolProcess != null && toolProcess.isAlive();
+    }
+
     public Process sendArgsViaStandardInput(final ArgumentBuilder argumentBuilder) {
         ArgumentHelper.checkNotNull(toolProcess, "toolProcess");
         ArgumentHelper.checkNotNull(argumentBuilder, "argumentBuilder");
@@ -226,15 +243,15 @@ public class ToolRunner {
     }
 
     /**
-     * Command line arguments should have all embedded double quotes repeated to escape them.
-     * They should also be surrounded by double quotes if they contain a space.
+     * TF splits a line at spaces and tabs outside of double quotes. A double quote itself is only preserved if it's
+     * repeated inside of a quoted argument. A new line would start another command.
      */
-    private String escapeArgument(final String argument) {
-        String escaped = StringUtils.replace(argument, "\"", "\"\"");
-        if (StringUtils.contains(escaped, " ")) {
-            escaped = "\"" + escaped + "\"";
-        }
-        return escaped;
+    @VisibleForTesting
+    static String escapeArgument(final String argument) {
+        final String line = argument.replaceAll("\r\n|\r|\n", " ");
+        return StringUtils.containsAny(line, " \t\"")
+                ? "\"" + StringUtils.replace(line, "\"", "\"\"") + "\""
+                : line;
     }
 
     /**
@@ -270,7 +287,8 @@ public class ToolRunner {
     }
 
     private static class ListenerProxy implements Listener {
-        private final List<Listener> listeners = new ArrayList<Listener>(2);
+        // A listener may be added while the output is already being read
+        private final List<Listener> listeners = new CopyOnWriteArrayList<Listener>();
 
         public ListenerProxy() {
         }
@@ -283,6 +301,13 @@ public class ToolRunner {
         public void processStandardOutput(final String line) {
             for (final Listener l : listeners) {
                 l.processStandardOutput(line);
+            }
+        }
+
+        @Override
+        public void processStandardOutput(final byte[] buffer, final int offset, final int length) {
+            for (final Listener l : listeners) {
+                l.processStandardOutput(buffer, offset, length);
             }
         }
 
@@ -383,7 +408,16 @@ public class ToolRunner {
             ArgumentHelper.checkNotNull(stream, "stream");
             ArgumentHelper.checkNotNull(listener, "listener");
             ArgumentHelper.checkNotNull(flushed, "flushed");
-            this.stream = stream;
+            this.stream = isStandardError ? stream : new FilterInputStream(stream) {
+                @Override
+                public int read(final byte[] buffer, final int offset, final int length) throws IOException {
+                    final int count = super.read(buffer, offset, length);
+                    if (count > 0) {
+                        listener.processStandardOutput(buffer, offset, count);
+                    }
+                    return count;
+                }
+            };
             this.isStandardError = isStandardError;
             this.listener = listener;
             this.flushed = flushed;

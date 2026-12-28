@@ -68,13 +68,7 @@ class TfsClient(lifetime: Lifetime, serverUri: URI, credentials: Credentials) {
                 val collection = TFSTeamProjectCollection(serverUri, credentials)
                 try {
                     val workspace = workspaceInfo.getWorkspace(collection)
-                    return workspace.folders?.map { workingFolder ->
-                        TfsWorkspaceMapping(
-                            TfsLocalPath(workingFolder.localItem),
-                            TfsServerPath(workspaceName, workingFolder.displayServerItem),
-                            workingFolder.type == WorkingFolderType.CLOAK
-                        )
-                    }.orEmpty()
+                    return workspace.folders?.map { toWorkspaceMapping(workspaceName, it) }.orEmpty()
                 } finally {
                     collection.close()
                 }
@@ -113,9 +107,16 @@ class TfsClient(lifetime: Lifetime, serverUri: URI, credentials: Credentials) {
     private val pathWatcherFactory = ExternallyControlledPathWatcherFactory(lifetime)
     init {
         val collection = TFSTeamProjectCollection(serverUri, credentials)
+        val versionControlClient =
+            try {
+                collection.versionControlClient // connects to the server
+            } catch (e: Throwable) {
+                collection.close()
+                throw e
+            }
         lifetime.onTermination { collection.close() }
 
-        client = collection.versionControlClient.also {
+        client = versionControlClient.also {
             it.pathWatcherFactory = pathWatcherFactory
             it.eventEngine.addNonFatalErrorListener { event ->
                 logger.warn { event.message }
@@ -241,6 +242,9 @@ class TfsClient(lifetime: Lifetime, serverUri: URI, credentials: Credentials) {
         }
     }
 
+    /**
+     * @throws TfvcOperationException if some of the files couldn't be added. The other ones are added anyway.
+     */
     fun addFiles(paths: List<TfsLocalPath>): List<TfsLocalPath> {
         val addedEvents = mutableListOf<PendingChangeEvent>()
         val changeListener = NewPendingChangeListener { event ->
@@ -249,10 +253,8 @@ class TfsClient(lifetime: Lifetime, serverUri: URI, credentials: Credentials) {
             }
         }
 
-        val errorListener = NonFatalErrorListener {
-            logger.warn { "Non-fatal error detected: ${it.message}" }
-        }
-        performLocalChanges(paths, changeListener, errorListener) { workspace, workspacePaths ->
+        val errors = NonFatalErrorCollector()
+        performLocalChanges(paths, changeListener, errors) { workspace, workspacePaths ->
             workspace.pendAdd(
                 workspacePaths.mapToArray { it.toCanonicalPathString() },
                 false,
@@ -263,30 +265,23 @@ class TfsClient(lifetime: Lifetime, serverUri: URI, credentials: Credentials) {
             )
         }
 
+        if (errors.messages.isNotEmpty()) {
+            throw TfvcOperationException(errors.messages)
+        }
+
         return addedEvents.map { TfsLocalPath(it.pendingChange.localItem) }
     }
 
     fun deletePathsRecursively(paths: List<TfsPath>): TfsDeleteResult {
         val deletedEvents = mutableListOf<PendingChangeEvent>()
-        val itemNotExistsFailures = mutableListOf<Failure>()
-        val otherFailures = mutableListOf<Failure>()
-
         val changeListener = NewPendingChangeListener { event ->
             if (event.pendingChange.changeType.contains(ChangeType.DELETE)) {
                 deletedEvents.add(event)
             }
         }
 
-        val errorListener = NonFatalErrorListener { event ->
-            event.failure?.let {
-                when (event.failure.code) {
-                    FailureCodes.ITEM_NOT_FOUND_EXCEPTION -> itemNotExistsFailures.add(it)
-                    else -> otherFailures.add(it)
-                }
-            }
-        }
-
-        performLocalChanges(paths, changeListener, errorListener) { workspace, workspacePaths ->
+        val errors = NonFatalErrorCollector()
+        performLocalChanges(paths, changeListener, errors) { workspace, workspacePaths ->
             workspace.pendDelete(
                 workspacePaths.mapToArray { it.toCanonicalPathString() },
                 RecursionType.FULL,
@@ -296,21 +291,32 @@ class TfsClient(lifetime: Lifetime, serverUri: URI, credentials: Credentials) {
             )
         }
 
-        val deletedPaths = deletedEvents.map { TfsLocalPath(it.pendingChange.localItem) }
-        val errorMessages = otherFailures.map { it.toString() }
-        val notFoundPaths = itemNotExistsFailures.map { TfsLocalPath(it.localItem) }
-
-        return TfsDeleteResult(deletedPaths, notFoundPaths, errorMessages)
+        // An item has no local path if its folder isn't mapped
+        val deletedPaths = deletedEvents.mapNotNull { it.pendingChange.localItem }.map { TfsLocalPath(it) }
+        return TfsDeleteResult(deletedPaths, errors.notFoundItems, errors.messages)
     }
 
+    /**
+     * @throws TfvcOperationException if some of the changes couldn't be undone. A path without changes isn't an error.
+     */
     fun undoLocalChanges(paths: List<TfsPath>): List<TfsLocalPath> {
         val undonePaths = mutableListOf<TfsLocalPath>()
-        val listener = UndonePendingChangeListener { undonePaths.add(TfsLocalPath(it.pendingChange.localItem)) }
+        val listener = UndonePendingChangeListener { event ->
+            event.pendingChange.localItem?.let { undonePaths.add(TfsLocalPath(it)) }
+        }
+        val errors = NonFatalErrorCollector()
         client.eventEngine.withUndonePendingChangeListener(listener) {
-            enumeratePathsWithWorkspace(paths) { workspace, workspacePaths ->
-                val count = workspace.undo(workspacePaths.mapToArray { it.toCanonicalPathItemSpec(RecursionType.NONE) })
-                logger.info { "Undo result = $count" }
+            client.eventEngine.withNonFatalErrorListener(errors) {
+                enumeratePathsWithWorkspace(paths) { workspace, workspacePaths ->
+                    val count =
+                        workspace.undo(workspacePaths.mapToArray { it.toCanonicalPathItemSpec(RecursionType.NONE) })
+                    logger.info { "Undo result = $count" }
+                }
             }
+        }
+
+        if (errors.messages.isNotEmpty()) {
+            throw TfvcOperationException(errors.messages)
         }
 
         return undonePaths
@@ -318,30 +324,19 @@ class TfsClient(lifetime: Lifetime, serverUri: URI, credentials: Credentials) {
 
     fun checkoutFilesForEdit(paths: List<TfsLocalPath>, recursive: Boolean): TfvcCheckoutResult {
         val editedEvents = mutableListOf<PendingChangeEvent>()
-        val itemNotExistsFailures = mutableListOf<Failure>()
-        val otherFailures = mutableListOf<Failure>()
-
         val changeListener = NewPendingChangeListener { event ->
             if (event.pendingChange.changeType.contains(ChangeType.EDIT)) {
                 editedEvents.add(event)
             }
         }
 
-        val errorListener = NonFatalErrorListener { event ->
-            event.failure?.let {
-                when (event.failure.code) {
-                    FailureCodes.ITEM_NOT_FOUND_EXCEPTION -> itemNotExistsFailures.add(it)
-                    else -> otherFailures.add(it)
-                }
-            }
-        }
-
+        val errors = NonFatalErrorCollector()
         val recursionType = if (recursive) RecursionType.FULL else RecursionType.NONE
-        performLocalChanges(paths, changeListener, errorListener) { workspace, workspacePaths ->
+        performLocalChanges(paths, changeListener, errors) { workspace, workspacePaths ->
             workspace.pendEdit(
                 workspacePaths.mapToArray { it.toCanonicalPathString() },
                 recursionType,
-                LockLevel.NONE,
+                LockLevel.UNCHANGED,
                 null,
                 GetOptions.NONE,
                 PendChangesOptions.NONE
@@ -349,29 +344,33 @@ class TfsClient(lifetime: Lifetime, serverUri: URI, credentials: Credentials) {
         }
 
         val editedPaths = editedEvents.map { TfsLocalPath(it.pendingChange.localItem) }
-        val errorMessages = otherFailures.map { it.toString() }
-        val notFoundPaths = itemNotExistsFailures.map { TfsLocalPath(it.localItem) }
-
-        return TfvcCheckoutResult(editedPaths, notFoundPaths, errorMessages)
+        return TfvcCheckoutResult(editedPaths, errors.notFoundItems.filterIsInstance<TfsLocalPath>(), errors.messages)
     }
 
-    fun renameFile(oldPath: TfsLocalPath, newPath: TfsLocalPath): Boolean {
-        val workspace = getWorkspaceFor(oldPath)
-        if (workspace == null) {
-            logger.warn { "Could not determine workspace for path: \"$oldPath\"" }
-            return false
+    fun renameFiles(items: List<TfvcRenameItem>): TfvcRenameResult {
+        var changedItems = 0
+        val errors = NonFatalErrorCollector()
+        val newPaths = items.associate { it.oldPath to it.newPath }
+        client.eventEngine.withNonFatalErrorListener(errors) {
+            enumeratePathsWithWorkspace(newPaths.keys) { workspace, oldPaths ->
+                // A directory is counted together with everything versioned inside of it.
+                changedItems += workspace.pendRename(
+                    oldPaths.mapToArray { it.toCanonicalPathString() },
+                    oldPaths.mapToArray { newPaths.getValue(it as TfsLocalPath).path },
+                    LockLevel.UNCHANGED,
+                    GetOptions.NONE,
+                    true,
+                    PendChangesOptions.NONE
+                )
+            }
         }
-
-        val changedItems = workspace.pendRename(
-            oldPath.path,
-            newPath.path,
-            LockLevel.NONE,
-            GetOptions.NONE,
-            true,
-            PendChangesOptions.NONE
-        )
         logger.info { "pendRename result: $changedItems" }
 
-        return changedItems == 1
+        return TfvcRenameResult(
+            isRenamed = changedItems > 0,
+            // Paths outside of a workspace are skipped without any errors.
+            isSourceNotFound = changedItems == 0 && errors.messages.isEmpty(),
+            errorMessages = errors.messages
+        )
     }
 }

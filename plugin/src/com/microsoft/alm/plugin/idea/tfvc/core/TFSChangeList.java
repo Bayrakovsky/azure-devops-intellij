@@ -43,10 +43,11 @@ import java.util.Calendar;
 import java.util.Collection;
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 
 public class TFSChangeList implements CommittedChangeList {
     public static final Logger logger = LoggerFactory.getLogger(TFSChangeList.class);
-    private static final SimpleDateFormat TFVC_DATE_FORMAT = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSZ");
+    private static final String TFVC_DATE_FORMAT = "yyyy-MM-dd'T'HH:mm:ss.SSSZ";
 
     private TFSVcs myVcs;
     private int changeSetId;
@@ -94,7 +95,8 @@ public class TFSChangeList implements CommittedChangeList {
     public Date getCommitDate() {
         Date formattedDate = null;
         try {
-            formattedDate = TFVC_DATE_FORMAT.parse(changeSetDate);
+            // The IDE calls this method from several threads, so they can't share the format
+            formattedDate = new SimpleDateFormat(TFVC_DATE_FORMAT, Locale.ENGLISH).parse(changeSetDate);
         } catch (final ParseException e) {
             logger.warn("Exception hit while parsing changeset date", e);
             if (formattedDate == null) {

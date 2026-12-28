@@ -21,16 +21,21 @@ package com.microsoft.alm.plugin.idea.tfvc.ui;
 
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.TextFieldWithBrowseButton;
+import com.intellij.openapi.ui.ValidationInfo;
 import com.intellij.uiDesigner.core.GridConstraints;
 import com.intellij.uiDesigner.core.GridLayoutManager;
 import com.intellij.util.EventDispatcher;
 import com.microsoft.alm.plugin.context.ServerContext;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
+import com.microsoft.alm.plugin.idea.common.services.LocalizationServiceImpl;
 import com.microsoft.alm.plugin.idea.tfvc.ui.servertree.ServerBrowserDialog;
 import com.microsoft.alm.plugin.idea.tfvc.ui.servertree.TfsTreeForm;
+import org.apache.commons.lang.StringUtils;
+import org.jetbrains.annotations.Nullable;
 
 import javax.swing.BorderFactory;
 import javax.swing.DefaultComboBoxModel;
@@ -160,6 +165,7 @@ public class MergeBranchForm {
     private boolean mySourceIsDirectory;
     private final FocusListener mySourceFieldFocusListener;
     private final MergeBranchDialog.BranchListProvider branchListProvider;
+    private String sourceOfTargets;
 
     // targetCombo/changesTypeCombo are raw JComboBoxes generated from MergeBranchForm.form, so setModel and the
     // DefaultComboBoxModel calls on them are unavoidable unchecked calls; changing the field type fights the designer.
@@ -270,7 +276,6 @@ public class MergeBranchForm {
 
         // Preinitialize the combo with the branches
         updateOnSourceChange();
-        this.targetCombo.setSelectedItem(null);
     }
 
     public JComponent getContentPanel() {
@@ -302,6 +307,16 @@ public class MergeBranchForm {
     public String getTargetPath() {
         final String targetBranch = (String) targetCombo.getSelectedItem();
         return targetBranch;
+    }
+
+    @Nullable
+    ValidationInfo validateTarget() {
+        if (StringUtils.isNotEmpty(getTargetPath())) {
+            return null;
+        }
+        return new ValidationInfo(TfPluginBundle.message(targetCombo.getItemCount() == 0
+                ? TfPluginBundle.KEY_TFVC_MERGE_BRANCH_DIALOG_ERRORS_NO_BRANCHES
+                : TfPluginBundle.KEY_TFVC_MERGE_BRANCH_DIALOG_ERRORS_NO_TARGET), targetCombo);
     }
 
 //  @Nullable
@@ -359,20 +374,31 @@ public class MergeBranchForm {
 
     @SuppressWarnings("unchecked") // addElement on the raw DefaultComboBoxModel of the GUI-designer targetCombo
     private void updateOnSourceChange() {
+        final String sourcePath = getSourcePath();
+        if (StringUtils.equals(sourcePath, sourceOfTargets)) {
+            // The source field has only lost the focus. Loading the branches again would replace the chosen target.
+            return;
+        }
+
         try {
             //TODO we should provide progress and cancelability here
-            List<String> targetBranches = branchListProvider.getBranches(getSourcePath());
+            List<String> targetBranches = branchListProvider.getBranches(sourcePath);
+            sourceOfTargets = sourcePath;
 
             //TODO we may need to filter the branches somehow for the user instead of returning ALL related branches
             ((DefaultComboBoxModel) targetCombo.getModel()).removeAllElements();
             for (final String targetBranch : targetBranches) {
                 ((DefaultComboBoxModel) targetCombo.getModel()).addElement(targetBranch);
             }
+            // The user has to choose the target, the first branch may be a wrong one
+            targetCombo.setSelectedItem(null);
             //mySelectRevisionForm.init(project, myWorkspace, sourceText.getText(), mySourceIsDirectory);
             fireStateChanged();
 
+        } catch (ProcessCanceledException e) {
+            // The branches will be loaded as soon as the source field loses the focus again
         } catch (Throwable t) {
-            Messages.showErrorDialog(project, t.getMessage(), dialogTitle);
+            Messages.showErrorDialog(project, LocalizationServiceImpl.getInstance().getExceptionMessage(t), dialogTitle);
         }
     }
 

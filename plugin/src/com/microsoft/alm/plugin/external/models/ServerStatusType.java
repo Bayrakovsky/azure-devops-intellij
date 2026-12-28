@@ -57,7 +57,7 @@ public enum ServerStatusType {
             } else if (StringUtils.containsIgnoreCase(args[i].trim(), MERGE.name())) {
                 types.add(MERGE);
             } else {
-                logger.error("Undocumented status from server: " + args[i]);
+                logger.warn("Undocumented status from server: " + args[i]);
                 types.add(UNKNOWN);
             }
         }

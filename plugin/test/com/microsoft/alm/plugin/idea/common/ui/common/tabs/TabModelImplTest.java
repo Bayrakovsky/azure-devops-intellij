@@ -111,6 +111,32 @@ public class TabModelImplTest extends IdeaAbstractTest {
     }
 
     @Test
+    public void testLoadData() {
+        final RepositoryContext context =
+                RepositoryContext.createGitContext("/root/one", "repo1", "branch1", URI.create("http://repoUrl1"));
+        vcsHelper.when(() -> VcsHelper.getRepositoryContext(mockProject)).thenReturn(context);
+        underTest.dataProvider = Mockito.mock(TabLookupListenerImpl.class);
+        final Operation.CredInputsImpl inputs = new Operation.CredInputsImpl();
+        underTest.setOperationInputs(inputs);
+
+        underTest.loadData(false);
+
+        verify(underTest.dataProvider).loadData(context, inputs);
+        Assert.assertFalse(inputs.getPromptForCreds());
+    }
+
+    @Test
+    public void testLoadData_noRepository() {
+        underTest.dataProvider = Mockito.mock(TabLookupListenerImpl.class);
+        underTest.setTabStatus(VcsTabStatus.LOADING_COMPLETED);
+
+        underTest.loadData(false);
+
+        Assert.assertEquals(VcsTabStatus.NOT_TF_GIT_REPO, underTest.getTabStatus());
+        verify(underTest.dataProvider, never()).loadData(any(RepositoryContext.class), any());
+    }
+
+    @Test
     public void testSetFilter_New() {
         underTest.setFilter("new_filter");
         verify(mockModel, times(1)).setFilter("new_filter");

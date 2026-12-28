@@ -7,6 +7,10 @@ import com.intellij.openapi.components.ServiceManager;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Key;
+import com.intellij.openapi.util.Pair;
+import com.intellij.openapi.util.Ref;
+import com.intellij.openapi.util.UserDataHolderBase;
 import com.intellij.openapi.vcs.FilePath;
 import com.intellij.openapi.vcs.VcsException;
 import com.intellij.openapi.vcs.changes.CurrentContentRevision;
@@ -19,9 +23,13 @@ import com.microsoft.alm.plugin.external.commands.ResolveConflictsCommand;
 import com.microsoft.alm.plugin.external.models.ChangeSet;
 import com.microsoft.alm.plugin.external.models.CheckedInChange;
 import com.microsoft.alm.plugin.external.models.Conflict;
+import com.microsoft.alm.plugin.external.models.MergeConflict;
+import com.microsoft.alm.plugin.external.models.MergeMapping;
 import com.microsoft.alm.plugin.external.models.MergeResults;
 import com.microsoft.alm.plugin.external.models.PendingChange;
 import com.microsoft.alm.plugin.external.models.RenameConflict;
+import com.microsoft.alm.plugin.external.models.ServerStatusType;
+import com.microsoft.alm.plugin.external.models.VersionSpec;
 import com.microsoft.alm.plugin.external.utils.CommandUtils;
 import com.microsoft.alm.plugin.idea.IdeaAbstractTest;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
@@ -32,6 +40,7 @@ import com.microsoft.alm.plugin.idea.tfvc.core.TfvcClient;
 import com.microsoft.alm.plugin.idea.tfvc.core.revision.TFSContentRevision;
 import com.microsoft.alm.plugin.idea.tfvc.core.tfs.TfsFileUtil;
 import com.microsoft.alm.plugin.idea.tfvc.core.tfs.VersionControlPath;
+import com.microsoft.alm.plugin.idea.tfvc.exceptions.MergeFailedException;
 import com.microsoft.alm.plugin.idea.tfvc.ui.resolve.ConflictsTableModel;
 import com.microsoft.alm.plugin.idea.tfvc.ui.resolve.ContentTriplet;
 import com.microsoft.alm.plugin.idea.tfvc.ui.resolve.NameMergerResolution;
@@ -49,16 +58,20 @@ import java.io.File;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
@@ -221,6 +234,24 @@ public class ResolveConflictHelperTest extends IdeaAbstractTest {
         verify(helper, never()).processRenameConflict(any(Conflict.class), any(ServerContext.class), any(ResolveConflictsModel.class), any(NameMergerResolution.class));
     }
 
+    @Test
+    public void testMerge_NotPossible() throws Exception {
+        checkMergeNotPossible(Conflict.ConflictType.WRITABLE, TfPluginBundle.KEY_TFVC_CONFLICT_MERGE_ERROR_CANNOT_MERGE_WRITABLE);
+        // The details of these conflicts were not found
+        checkMergeNotPossible(Conflict.ConflictType.RENAME, TfPluginBundle.KEY_TFVC_CONFLICT_MERGE_ERROR_CANNOT_MERGE_UNKNOWN);
+        checkMergeNotPossible(Conflict.ConflictType.NAME_AND_CONTENT, TfPluginBundle.KEY_TFVC_CONFLICT_MERGE_ERROR_CANNOT_MERGE_UNKNOWN);
+        checkMergeNotPossible(Conflict.ConflictType.MERGE, TfPluginBundle.KEY_TFVC_CONFLICT_MERGE_ERROR_CANNOT_MERGE_UNKNOWN);
+    }
+
+    private void checkMergeNotPossible(final Conflict.ConflictType type, final String messageKey) throws Exception {
+        try {
+            helper.acceptMerge(new Conflict("/path/file.txt", type), mockResolveConflictsModel);
+            fail("The conflict cannot be merged: " + type);
+        } catch (MergeFailedException e) {
+            assertEquals(TfPluginBundle.message(messageKey), e.getMessage());
+        }
+    }
+
     @Test(expected = VcsException.class)
     public void testMerge_Content_VirtualFileException() throws Exception {
         FilePath mockLocalPath = mock(FilePath.class);
@@ -336,6 +367,128 @@ public class ResolveConflictHelperTest extends IdeaAbstractTest {
         assertEquals("Content of the original file", contentTriplet.baseContent);
         assertEquals("Content of the local file", contentTriplet.localContent);
         assertEquals("Content of the server file", contentTriplet.serverContent);
+    }
+
+    /** A merge with a conflict isn't a pending change until the conflict is resolved. */
+    @Test
+    public void testPopulateThreeWayDiff_MergeWithoutPendingChange() throws Exception {
+        when(CommandUtils.getMergeBase(mockServerContext, "/path/to", "$/project/main/file.txt", "$/project/dev/file.txt"))
+                .thenReturn(Pair.create("$/project/dev/file.txt", 120));
+        when(TFSContentRevision.createRenameRevision(mockProject, mockFilePath, 120, StringUtils.EMPTY, "$/project/dev/file.txt"))
+                .thenReturn(mockTFSContentRevision1);
+        when(mockTFSContentRevision1.getContent()).thenReturn("Content of the base file");
+
+        ContentTriplet contentTriplet = populateMergeConflict();
+
+        assertEquals("Content of the base file", contentTriplet.baseContent);
+        assertEquals("Content of the local file", contentTriplet.localContent);
+        assertEquals("Content of the server file", contentTriplet.serverContent);
+    }
+
+    @Test
+    public void testPopulateThreeWayDiff_MergeWithoutBase() throws Exception {
+        ContentTriplet contentTriplet = populateMergeConflict();
+
+        assertEquals(StringUtils.EMPTY, contentTriplet.baseContent);
+        assertEquals("Content of the local file", contentTriplet.localContent);
+        assertEquals("Content of the server file", contentTriplet.serverContent);
+    }
+
+    private ContentTriplet populateMergeConflict() throws VcsException {
+        FilePath mockParentPath = mock(FilePath.class);
+        when(mockParentPath.getPath()).thenReturn("/path/to");
+        when(mockFilePath.getParentPath()).thenReturn(mockParentPath);
+        when(TFSContentRevision.createRenameRevision(mockProject, mockFilePath, 150, StringUtils.EMPTY, "$/project/main/file.txt"))
+                .thenReturn(mockTFSContentRevision2);
+        when(CurrentContentRevision.create(mockFilePath)).thenReturn(mockCurrentContentRevision);
+        when(mockTFSContentRevision2.getContent()).thenReturn("Content of the server file");
+        when(mockCurrentContentRevision.getContent()).thenReturn("Content of the local file");
+        MergeConflict conflict = new MergeConflict("/path/to/file.txt", new MergeMapping(
+                "$/project/main/file.txt", "$/project/dev/file.txt",
+                VersionSpec.Range.create("C140~C150"), VersionSpec.create(130),
+                Arrays.asList(ServerStatusType.MERGE, ServerStatusType.EDIT), true));
+
+        ContentTriplet contentTriplet = new ContentTriplet();
+        helper.populateThreeWayDiff(conflict, mockFile, mockFilePath, mockServerContext, contentTriplet);
+        return contentTriplet;
+    }
+
+    /** The other side of this conflict is the source of a merge, and only "tf merge" tells its name. */
+    @Test
+    public void testPopulateThreeWayDiff_UnknownSourceOfMerge() throws Exception {
+        assertFalse(isMergePossible("merge", "10", "10"));
+        assertFalse(isMergePossible("merge", "10", "12"));
+        assertFalse(isMergePossible("merge, edit", "10", "10"));
+        // The merge is finished, and there is a new version of the file itself
+        assertTrue(isMergePossible("merge, edit", "10", "12"));
+        assertTrue(isMergePossible("edit", "10", "12"));
+    }
+
+    private boolean isMergePossible(final String change, final String localVersion, final String serverVersion) throws VcsException {
+        mockGetStatusForFiles(new PendingChange("$/server/file.txt", CONFLICT_CONTEXT.getLocalPath(), localVersion, "user",
+                "2016-09-14T16:10:08.487-0400", "none", change, "workspace1", "computer1", false, StringUtils.EMPTY), CONFLICT_CONTEXT);
+        when(CommandUtils.getLastHistoryEntryForAnyUser(mockServerContext, CONFLICT_CONTEXT.getLocalPath()))
+                .thenReturn(new ChangeSet(serverVersion, "user", "user", "2016-09-14T16:10:08.487-0400", "comment", Collections.emptyList()));
+        commandUtilsStatic.when(() -> CommandUtils.isMergeUnresolved(anyList(), anyInt(), anyInt())).thenCallRealMethod();
+        when(TFSContentRevision.create(eq(mockProject), eq(mockFilePath), anyInt(), anyString())).thenReturn(mockTFSContentRevision1);
+        when(CurrentContentRevision.create(mockFilePath)).thenReturn(mockCurrentContentRevision);
+        try {
+            helper.populateThreeWayDiff(CONFLICT_CONTEXT, mockFile, mockFilePath, mockServerContext, new ContentTriplet());
+            return true;
+        } catch (MergeFailedException e) {
+            assertEquals(TfPluginBundle.message(TfPluginBundle.KEY_TFVC_CONFLICT_MERGE_ERROR_CANNOT_MERGE_UNKNOWN), e.getMessage());
+            return false;
+        }
+    }
+
+    /** The user may resolve the conflicts of a merge later. By then nothing else tells its source. */
+    @Test
+    public void testFindConflicts_SourcesOfMergesAreKept() throws Exception {
+        final UserDataHolderBase userData = new UserDataHolderBase();
+        doAnswer(invocation -> {
+            userData.putUserData(invocation.<Key<Object>>getArgument(0), invocation.getArgument(1));
+            return null;
+        }).when(mockProject).putUserData(any(), any());
+        when(mockProject.getUserData(any())).thenAnswer(invocation -> userData.getUserData(invocation.<Key<Object>>getArgument(0)));
+        final MergeMapping first = createMapping("$/target/first.txt");
+        final MergeMapping second = createMapping("$/target/second.txt");
+        final MergeMapping withoutConflict = createMapping("$/target/third.txt");
+        final MergeResults mergeResults = new MergeResults(Arrays.asList(first, second, withoutConflict),
+                Collections.emptyList(), Collections.emptyList());
+
+        assertEquals(mergeResults.getMappings(), findConflicts(
+                new ResolveConflictHelper(mockProject, null, updateRoots, mergeResults), first, second));
+
+        // An update shows the same conflicts again, and the user resolves one of them
+        final ResolveConflictHelper update = new ResolveConflictHelper(mockProject, mockUpdatedFiles, updateRoots);
+        assertEquals(Arrays.asList(first, second), findConflicts(update, first, second));
+        assertEquals(Arrays.asList(first, second), findConflicts(update, second));
+
+        // The next merge does not show the conflicts of the other folder
+        final MergeMapping other = createMapping("$/target/other.txt");
+        final ResolveConflictHelper nextMerge = new ResolveConflictHelper(mockProject, null, updateRoots,
+                new MergeResults(Collections.singletonList(other), Collections.emptyList(), Collections.emptyList()));
+        assertEquals(Arrays.asList(other, second), findConflicts(nextMerge, other));
+        assertEquals(Arrays.asList(other, second), findConflicts(nextMerge));
+
+        assertEquals(Collections.singletonList(second), findConflicts(update));
+        assertEquals(Collections.emptyList(), findConflicts(update));
+    }
+
+    private static MergeMapping createMapping(final String target) {
+        return new MergeMapping("$/source/file.txt", target, VersionSpec.Range.create("C140~C150"), VersionSpec.create(130),
+                Arrays.asList(ServerStatusType.MERGE, ServerStatusType.EDIT), true);
+    }
+
+    /** @return the merges the helper has used to look for the details of the conflicts */
+    private List<MergeMapping> findConflicts(final ResolveConflictHelper helper, final MergeMapping... found) throws VcsException {
+        final Ref<MergeResults> usedResults = Ref.create();
+        commandUtilsStatic.when(() -> CommandUtils.getConflicts(any(), anyString(), any())).thenAnswer(invocation -> {
+            usedResults.set(invocation.getArgument(2));
+            return Arrays.stream(found).map(mapping -> new MergeConflict("/path/file.txt", mapping)).collect(Collectors.toList());
+        });
+        helper.findConflicts(mockResolveConflictsModel);
+        return usedResults.isNull() ? Collections.emptyList() : usedResults.get().getMappings();
     }
 
     @Test(expected = VcsException.class)

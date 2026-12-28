@@ -26,14 +26,17 @@ import com.intellij.openapi.vcs.VcsException;
 import com.intellij.openapi.vcs.VcsNotifier;
 import com.intellij.ui.SortedComboBoxModel;
 import com.microsoft.alm.common.artifact.ArtifactID;
+import com.microsoft.alm.common.utils.UrlHelper;
 import com.microsoft.alm.plugin.authentication.AuthHelper;
 import com.microsoft.alm.plugin.context.ServerContext;
 import com.microsoft.alm.plugin.context.ServerContextManager;
 import com.microsoft.alm.plugin.context.rest.GitHttpClientEx;
 import com.microsoft.alm.plugin.context.rest.GitPullRequestEx;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
+import com.microsoft.alm.plugin.idea.common.services.LocalizationServiceImpl;
 import com.microsoft.alm.plugin.idea.common.ui.common.AbstractModel;
 import com.microsoft.alm.plugin.idea.common.ui.common.ModelValidationInfo;
+import com.microsoft.alm.plugin.idea.common.ui.star.StarRequest;
 import com.microsoft.alm.plugin.idea.common.utils.EventContextHelper;
 import com.microsoft.alm.plugin.idea.common.utils.VcsHelper;
 import com.microsoft.alm.plugin.idea.git.utils.GeneralGitHelper;
@@ -464,8 +467,7 @@ public class CreatePullRequestModel extends AbstractModel {
             return;
         }
 
-        //TODO Determine the correct/best way to get the remote url
-        final String gitRemoteUrl = TfGitHelper.getTfGitRemote(gitRepository).getFirstUrl();
+        final String gitRemoteUrl = getTargetRepositoryUrl(targetBranch);
         final CreatePullRequestModel createModel = this;
         /* Let's keep all server interactions to a background thread */
         final Task.Backgroundable createPullRequestTask = new Task.Backgroundable(project, TfPluginBundle.message(TfPluginBundle.KEY_CREATE_PR_DIALOG_TITLE),
@@ -484,8 +486,15 @@ public class CreatePullRequestModel extends AbstractModel {
                             final String branchNameOnRemoteServer = result.getFirst();
 
                             // get context from manager, we want to do this after push completes since credentials could have changed during the Git push
-                            final ServerContext context = ServerContextManager.getInstance().getUpdatedContext(
-                                    gitRemoteUrl, true);
+                            final ServerContext context;
+                            try {
+                                context = ServerContextManager.getInstance().getUpdatedContext(gitRemoteUrl, true);
+                            } catch (Throwable t) {
+                                // the user has to know that the branch was pushed, but there is no pull request
+                                logger.warn("Create pull request failed: no server context", t);
+                                notifyCreateFailedError(project, LocalizationServiceImpl.getInstance().getExceptionMessage(t));
+                                return;
+                            }
 
                             if (context == null) {
                                 notifyCreateFailedError(project, TfPluginBundle.message(TfPluginBundle.KEY_ERRORS_AUTH_NOT_SUCCESSFUL, gitRemoteUrl));
@@ -573,6 +582,7 @@ public class CreatePullRequestModel extends AbstractModel {
             final String repositoryRemoteUrl = context.getGitRepository().getRemoteUrl();
             notifySuccess(project, TfPluginBundle.message(TfPluginBundle.KEY_CREATE_PR_CREATED_TITLE),
                     pullRequestHelper.getHtmlMsg(repositoryRemoteUrl, gitPullRequest.getPullRequestId()));
+            StarRequest.operationSucceeded(project);
 
         } catch (Throwable t) {
             if (AuthHelper.isNotAuthorizedError(t)) {
@@ -582,6 +592,8 @@ public class CreatePullRequestModel extends AbstractModel {
                     doCreatePullRequest(project, newContext, title, description, branchNameOnRemoteServer, targetBranch);
                 } else {
                     //user cancelled login, don't retry
+                    notifyCreateFailedError(project,
+                            TfPluginBundle.message(TfPluginBundle.KEY_ERRORS_AUTH_NOT_SUCCESSFUL, context.getGitRepository().getRemoteUrl()));
                 }
             } else {
                 // catch everything so we don't bubble up to IntelliJ
@@ -633,6 +645,14 @@ public class CreatePullRequestModel extends AbstractModel {
 
     private String getFetchUrl(@NotNull final GitRemote gitRemote) {
         return gitRemote.getFirstUrl();
+    }
+
+    /**
+     * The branch is pushed to the remote of the target branch, so the pull request has to be created there as well. It may
+     * be not the first remote of the repository, e.g. if there is one for a fork.
+     */
+    String getTargetRepositoryUrl(@NotNull final GitRemoteBranch targetBranch) {
+        return UrlHelper.getWebGitUrl(getFetchUrl(targetBranch.getRemote()));
     }
 
     /* if user has changed the dropdown while we calculate the diff, this diff is out of date */

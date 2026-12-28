@@ -8,6 +8,7 @@ import com.microsoft.alm.common.utils.UrlHelper;
 import com.microsoft.alm.plugin.context.ServerContext;
 import com.microsoft.alm.plugin.context.rest.GitPullRequestEx;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
+import com.microsoft.alm.plugin.idea.common.services.LocalizationServiceImpl;
 import com.microsoft.alm.sourcecontrol.webapi.GitHttpClient;
 import com.microsoft.alm.sourcecontrol.webapi.model.GitPullRequest;
 import com.microsoft.alm.sourcecontrol.webapi.model.GitPullRequestSearchCriteria;
@@ -206,15 +207,15 @@ public class PullRequestHelper {
                     return Pair.create(PRCreateStatus.DUPLICATE, notifyMsgInHtml);
                 }
             } catch (Throwable innerT) {
-                logger.error("Failed to retrieve existing pull request", innerT);
+                logger.warn("Failed to retrieve existing pull request", innerT);
 
                 // since we are making server calls, it's possible this call will fail, in that case, just return
                 // the original exception, never let any exception bubble up to intellij
-                return Pair.create(PRCreateStatus.FAILED, t.getMessage());
+                return Pair.create(PRCreateStatus.FAILED, LocalizationServiceImpl.getInstance().getExceptionMessage(t));
             }
         }
 
-        return Pair.create(PRCreateStatus.FAILED, t.getMessage());
+        return Pair.create(PRCreateStatus.FAILED, LocalizationServiceImpl.getInstance().getExceptionMessage(t));
     }
 
     private String getVSORefName(final String name) {

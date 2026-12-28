@@ -14,6 +14,7 @@ import com.microsoft.alm.plugin.context.ServerContextManager;
 import com.microsoft.alm.plugin.idea.git.utils.TfGitHelper;
 import git4idea.remote.GitHttpAuthDataProvider;
 import git4idea.repo.GitRemote;
+import org.apache.commons.lang.StringUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -49,8 +50,9 @@ public class TfGitHttpAuthDataProvider implements GitHttpAuthDataProvider {
             Collection<GitRemote> remotes = TfGitHelper.getTfGitRemotes(project);
             List<String> organizationsFromRemotes = remotes.stream()
                     .map(GitRemote::getFirstUrl)
-                    .filter(Objects::nonNull)
-                    .map(URI::create)
+                    // SSH remotes don't need a password, and git@host:path isn't a valid URI
+                    .filter(remoteUrl -> StringUtils.startsWithIgnoreCase(remoteUrl, "http"))
+                    .map(UrlHelper::createUri)
                     .filter(uri -> host.equals(uri.getHost()))
                     .map(UrlHelper::getAccountFromOrganizationUri)
                     .filter(Objects::nonNull)

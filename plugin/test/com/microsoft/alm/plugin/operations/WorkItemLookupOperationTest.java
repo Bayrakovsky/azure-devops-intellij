@@ -12,6 +12,7 @@ import com.microsoft.alm.plugin.context.ServerContextManager;
 import com.microsoft.alm.sourcecontrol.webapi.model.GitRepository;
 import com.microsoft.alm.workitemtracking.webapi.WorkItemTrackingHttpClient;
 import com.microsoft.alm.workitemtracking.webapi.models.WorkItem;
+import com.microsoft.alm.workitemtracking.webapi.models.WorkItemLink;
 import com.microsoft.alm.workitemtracking.webapi.models.WorkItemQueryResult;
 import com.microsoft.alm.workitemtracking.webapi.models.WorkItemReference;
 import org.junit.Assert;
@@ -23,11 +24,13 @@ import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
 
+import javax.ws.rs.NotAuthorizedException;
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -36,6 +39,7 @@ import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
@@ -46,12 +50,6 @@ public class WorkItemLookupOperationTest extends AbstractTest {
     @Mock
     private MockedStatic<ServerContextManager> serverContextManagerStatic;
 
-    @Mock
-    private OperationExecutor operationExecutor;
-
-    @Mock
-    private MockedStatic<OperationExecutor> operationExecutorStatic;
-
     @SuppressWarnings("ResultOfMethodCallIgnored")
     private void setupLocalTests(List<WorkItem> workItems) {
         WorkItemReference ref = new WorkItemReference();
@@ -60,7 +58,11 @@ public class WorkItemLookupOperationTest extends AbstractTest {
         workItemRefs.add(ref);
         WorkItemQueryResult result = new WorkItemQueryResult();
         result.setWorkItems(workItemRefs);
+        setupLocalTests(result, workItems);
+    }
 
+    @SuppressWarnings("ResultOfMethodCallIgnored")
+    private WorkItemTrackingHttpClient setupLocalTests(WorkItemQueryResult result, List<WorkItem> workItems) {
         WorkItemTrackingHttpClient witHttpClient = Mockito.mock(WorkItemTrackingHttpClient.class);
         when(witHttpClient.queryByWiql(any(), ArgumentMatchers.<UUID>any()))
                 .thenReturn(result);
@@ -76,14 +78,71 @@ public class WorkItemLookupOperationTest extends AbstractTest {
         when(serverContextManager.getUpdatedContext(any(), anyBoolean())).thenReturn(authenticatedContext);
 
         serverContextManagerStatic.when(ServerContextManager::getInstance).thenReturn(serverContextManager);
-        operationExecutorStatic.when(OperationExecutor::getInstance).thenReturn(operationExecutor);
+        return witHttpClient;
+    }
 
-        // Execute tasks synchronously for thread local static mocks to work:
-        when(operationExecutor.submitOperationTask(any())).thenAnswer(a -> {
-            var task = (Runnable)a.getArguments()[0];
-            task.run();
-            return CompletableFuture.completedFuture(null);
+    /**
+     * The queries "Tree of work items" and "Work items and direct links" return links instead of work items.
+     */
+    @Test
+    public void testDoWork_queryWithLinks() {
+        final WorkItemQueryResult result = new WorkItemQueryResult();
+        result.setWorkItemRelations(Arrays.asList(
+                createLink(null, 3), createLink(3, 1), createLink(3, 2), createLink(null, 2), createLink(2, 1)));
+        final WorkItemTrackingHttpClient client = setupLocalTests(
+                result, Arrays.asList(createWorkItem(1), createWorkItem(2), createWorkItem(3)));
+        final List<Throwable> errors = new ArrayList<>();
+        final List<Integer> workItems = new ArrayList<>();
+        final WorkItemLookupOperation operation = new WorkItemLookupOperation(
+                RepositoryContext.createGitContext("/root/one", "repo1", "branch1", URI.create("gitRemoteUrl")));
+        operation.addListener(new Operation.Listener() {
+            @Override
+            public void notifyLookupStarted() {
+            }
+
+            @Override
+            public void notifyLookupCompleted() {
+            }
+
+            @Override
+            public void notifyLookupResults(final Operation.Results results) {
+                if (results.hasError()) {
+                    errors.add(results.getError());
+                }
+                for (final WorkItem workItem : ((WorkItemLookupOperation.WitResults) results).getWorkItems()) {
+                    workItems.add(workItem.getId());
+                }
+            }
         });
+
+        operation.doWork(new WorkItemLookupOperation.WitInputs("query"));
+
+        Assert.assertEquals(Collections.emptyList(), errors);
+        Assert.assertEquals(Arrays.asList(3, 1, 2), workItems);
+        Mockito.verify(client).getWorkItems(eq(Arrays.asList(3, 1, 2)), any(), any(), any());
+    }
+
+    private static WorkItemLink createLink(final Integer source, final Integer target) {
+        final WorkItemLink link = new WorkItemLink();
+        link.setSource(createReference(source));
+        link.setTarget(createReference(target));
+        return link;
+    }
+
+    private static WorkItemReference createReference(final Integer id) {
+        if (id == null) {
+            return null;
+        }
+
+        final WorkItemReference reference = new WorkItemReference();
+        reference.setId(id);
+        return reference;
+    }
+
+    private static WorkItem createWorkItem(final int id) {
+        final WorkItem workItem = new WorkItem();
+        workItem.setId(id);
+        return workItem;
     }
 
     @Test
@@ -138,6 +197,33 @@ public class WorkItemLookupOperationTest extends AbstractTest {
         WorkItemLookupOperation.WitResults results = witResults.get(1, TimeUnit.SECONDS);
         Assert.assertNull(results.getError());
         Assert.assertEquals(1, results.getWorkItems().size());
+    }
+
+    @Test
+    public void testDoWork_signInCancelled() throws InterruptedException, ExecutionException, TimeoutException {
+        serverContextManager = Mockito.mock(ServerContextManager.class);
+        serverContextManagerStatic.when(ServerContextManager::getInstance).thenReturn(serverContextManager);
+        final WorkItemLookupOperation operation = new WorkItemLookupOperation(
+                RepositoryContext.createGitContext("/root/one", "repo1", "branch1", URI.create("gitRemoteUrl")));
+        final SettableFuture<Throwable> error = SettableFuture.create();
+        operation.addListener(new Operation.Listener() {
+            @Override
+            public void notifyLookupStarted() {
+            }
+
+            @Override
+            public void notifyLookupCompleted() {
+            }
+
+            @Override
+            public void notifyLookupResults(final Operation.Results results) {
+                error.set(results.getError());
+            }
+        });
+
+        operation.doWork(new WorkItemLookupOperation.WitInputs("query"));
+
+        Assert.assertEquals(NotAuthorizedException.class, error.get(1, TimeUnit.SECONDS).getClass());
     }
 
     @Test

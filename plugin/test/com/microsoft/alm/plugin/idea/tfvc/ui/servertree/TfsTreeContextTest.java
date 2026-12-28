@@ -8,6 +8,7 @@ import com.microsoft.alm.core.webapi.model.TeamProjectReference;
 import com.microsoft.alm.plugin.context.ServerContext;
 import com.microsoft.alm.plugin.context.rest.TfvcHttpClientEx;
 import com.microsoft.alm.plugin.context.rest.VersionControlRecursionTypeCaseSensitive;
+import com.microsoft.alm.plugin.exceptions.TeamServicesException;
 import com.microsoft.alm.plugin.idea.tfvc.exceptions.TfsException;
 import com.microsoft.alm.sourcecontrol.webapi.model.TfvcItem;
 import com.microsoft.alm.sourcecontrol.webapi.model.TfvcVersionDescriptor;
@@ -24,6 +25,7 @@ import java.util.UUID;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -89,6 +91,24 @@ public class TfsTreeContextTest {
         when(mockServerContext.getTeamProjectReference()).thenReturn(null);
         tfsTreeContext = new TfsTreeContext(null, true, null);
         tfsTreeContext.getChildItems("path");
+    }
+
+    /**
+     * The text of the error is shown in the tree.
+     */
+    @Test
+    public void testGetChildItems_ErrorHasText() {
+        when(mockTeamProjectReference.getId()).thenReturn(UUID.randomUUID());
+        when(mockServerContext.getTeamProjectReference()).thenReturn(mockTeamProjectReference);
+        when(mockServerContext.getTfvcHttpClient()).thenReturn(mockTfvcHttpClientEx);
+        when(mockTfvcHttpClientEx.getItems(any(UUID.class), any(), any(), any())).thenThrow(
+                new TeamServicesException(TeamServicesException.KEY_OPERATION_ERRORS), new IllegalStateException());
+        tfsTreeContext = new TfsTreeContext(mockServerContext, false, null);
+
+        final String localizedError = assertThrows(TfsException.class, () -> tfsTreeContext.getChildItems("$/root")).getMessage();
+        assertFalse(localizedError, localizedError.contains(TeamServicesException.KEY_OPERATION_ERRORS));
+        final String errorWithoutMessage = assertThrows(TfsException.class, () -> tfsTreeContext.getChildItems("$/root")).getMessage();
+        assertTrue(errorWithoutMessage, StringUtils.isNotEmpty(errorWithoutMessage));
     }
 
     @Test

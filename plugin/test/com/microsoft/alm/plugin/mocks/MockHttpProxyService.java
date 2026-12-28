@@ -8,7 +8,7 @@ import com.microsoft.alm.plugin.services.HttpProxyService;
 public class MockHttpProxyService implements HttpProxyService{
 
     @Override
-    public boolean useHttpProxy() {
+    public boolean useHttpProxy(final String serverUri) {
         return false;
     }
 

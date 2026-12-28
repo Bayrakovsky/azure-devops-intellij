@@ -7,6 +7,7 @@ import com.intellij.openapi.util.Condition;
 import com.microsoft.alm.plugin.context.ServerContext;
 import com.microsoft.alm.plugin.context.rest.VersionControlRecursionTypeCaseSensitive;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
+import com.microsoft.alm.plugin.idea.common.services.LocalizationServiceImpl;
 import com.microsoft.alm.plugin.idea.tfvc.exceptions.TfsException;
 import com.microsoft.alm.sourcecontrol.webapi.model.TfvcItem;
 import com.microsoft.alm.sourcecontrol.webapi.model.TfvcVersionDescriptor;
@@ -75,7 +76,7 @@ public class TfsTreeContext {
             throw new TfsException(TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_SERVER_TREE_DIRECTORY_NOT_FOUND));
         } catch (RuntimeException e) {
             logger.warn("Error while getting a directories children", e);
-            throw new TfsException(e);
+            throw new TfsException(LocalizationServiceImpl.getInstance().getExceptionMessage(e), e);
         }
     }
 }

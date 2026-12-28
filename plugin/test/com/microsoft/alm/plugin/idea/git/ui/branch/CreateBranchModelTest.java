@@ -17,6 +17,7 @@ import com.microsoft.alm.plugin.idea.common.ui.common.ModelValidationInfo;
 import com.microsoft.alm.plugin.idea.git.utils.GeneralGitHelper;
 import com.microsoft.alm.plugin.idea.git.utils.TfGitHelper;
 import com.microsoft.alm.sourcecontrol.webapi.model.GitRefUpdateResult;
+import com.microsoft.alm.sourcecontrol.webapi.model.GitRefUpdateStatus;
 import git4idea.GitRemoteBranch;
 import git4idea.repo.GitHooksInfo;
 import git4idea.repo.GitRemote;
@@ -228,6 +229,33 @@ public class CreateBranchModelTest extends MockedIdeaApplicationTest {
         result.setSuccess(false);
         result.setCustomMessage("failed");
         when(mockClient.updateRefs(any(List.class), any(UUID.class), any(String.class))).thenReturn(ImmutableList.of(result));
+        when(mockContext.getGitHttpClient()).thenReturn(mockClient);
+
+        underTest = new CreateBranchModel(mockProject, defaultBranchName, mockGitRepository);
+        underTest.setBranchName("testBranch");
+        assertTrue(underTest.doBranchCreate(mockContext, null));
+        assertFalse(underTest.getBranchWasCreated());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testDoBranchCreate_refusedWithoutMessage() {
+        GitRefUpdateResult result = new GitRefUpdateResult();
+        result.setSuccess(false);
+        result.setUpdateStatus(GitRefUpdateStatus.CREATE_BRANCH_PERMISSION_REQUIRED);
+        when(mockClient.updateRefs(any(List.class), any(UUID.class), any(String.class))).thenReturn(ImmutableList.of(result));
+        when(mockContext.getGitHttpClient()).thenReturn(mockClient);
+
+        underTest = new CreateBranchModel(mockProject, defaultBranchName, mockGitRepository);
+        underTest.setBranchName("testBranch");
+        assertTrue(underTest.doBranchCreate(mockContext, null));
+        assertFalse(underTest.getBranchWasCreated());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testDoBranchCreate_errorWithoutMessage() {
+        when(mockClient.updateRefs(any(List.class), any(UUID.class), any(String.class))).thenThrow(new IllegalStateException());
         when(mockContext.getGitHttpClient()).thenReturn(mockClient);
 
         underTest = new CreateBranchModel(mockProject, defaultBranchName, mockGitRepository);

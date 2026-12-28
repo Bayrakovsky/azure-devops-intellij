@@ -317,6 +317,6 @@ public class ApplyLabelForm {
     }
 
     public void removeListener(final Listener listener) {
-        eventDispatcher.addListener(listener);
+        eventDispatcher.removeListener(listener);
     }
 }

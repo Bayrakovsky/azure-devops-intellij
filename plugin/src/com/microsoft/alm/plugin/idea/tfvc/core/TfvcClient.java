@@ -15,11 +15,13 @@ import com.microsoft.tfs.model.connector.TfsLocalPath;
 import com.microsoft.tfs.model.connector.TfsPath;
 import com.microsoft.tfs.model.connector.TfsWorkspaceInfo;
 import com.microsoft.tfs.model.connector.TfvcCheckoutResult;
+import com.microsoft.tfs.model.connector.TfvcRenameResult;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
@@ -279,36 +281,33 @@ public interface TfvcClient {
     }
 
     /**
-     * Performs file rename using TFVC asynchronously.
+     * Renames or moves files or directories using TFVC asynchronously.
      *
      * @param serverContext a server context to extract the authorization information from.
-     * @param oldFile       the old file path and name.
-     * @param newFile       the new file path and name.
-     * @return a completion stage with the checkout result that will be resolved when the operation ends. The stage
-     * contains the operation success status.
+     * @param paths         the old paths mapped to the new ones.
+     * @return a completion stage with the rename result that will be resolved when the operation ends.
      */
     @NotNull
-    CompletionStage<Boolean> renameFileAsync(
+    CompletionStage<TfvcRenameResult> renameFilesAsync(
             @Nullable Project project,
             @NotNull ServerContext serverContext,
-            @NotNull Path oldFile,
-            @NotNull Path newFile);
+            @NotNull Map<Path, Path> paths);
 
     /**
-     * Performs file rename using TFVC.
+     * Renames or moves files or directories using TFVC. In a directory, TFVC moves only the versioned files: new and
+     * ignored ones stay where they were.
      *
      * @param serverContext a server context to extract the authorization information from.
-     * @param oldFile       the old file path and name.
-     * @param newFile       the new file path and name.
-     * @return whether the operation was successful.
+     * @param paths         the old paths mapped to the new ones.
+     * @return the rename result.
      */
-    default boolean renameFile(
+    @NotNull
+    default TfvcRenameResult renameFiles(
             @Nullable Project project,
             @NotNull ServerContext serverContext,
-            @NotNull Path oldFile,
-            @NotNull Path newFile) {
+            @NotNull Map<Path, Path> paths) {
         try {
-            return renameFileAsync(project, serverContext, oldFile, newFile).toCompletableFuture().get();
+            return renameFilesAsync(project, serverContext, paths).toCompletableFuture().get();
         } catch (InterruptedException | ExecutionException e) {
             throw new RuntimeException(e);
         }

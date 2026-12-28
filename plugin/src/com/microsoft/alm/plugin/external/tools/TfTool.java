@@ -170,7 +170,7 @@ public class TfTool {
         final String envPath = SystemHelper.getEnvironmentVariable(PATH_ENV);
 
         if (StringUtils.isNotEmpty(envPath)) {
-            final String[] paths = envPath.split(";");
+            final String[] paths = StringUtils.split(envPath, Platform.isWindows() ? ';' : ':');
             for (final String path : paths) {
                 final File filePath = new File(path);
                 if (StringUtils.startsWith(filePath.getName(), TF_DIRECTORY_PREFIX) && filePath.isDirectory()) {
@@ -193,8 +193,9 @@ public class TfTool {
      */
     private static String searchDirectories(final File[] paths, final String[] exeNames) {
         for (final File path : paths) {
-            if (path.exists()) {
-                for (final File subDirectory : path.listFiles()) {
+            final File[] subDirectories = path.listFiles(); // null if the directory doesn't exist or can't be read
+            if (subDirectories != null) {
+                for (final File subDirectory : subDirectories) {
                     if (StringUtils.startsWith(subDirectory.getName(), TF_DIRECTORY_PREFIX) && subDirectory.isDirectory()) {
                         final String verifiedPath = checkTfPath(subDirectory.getPath(), exeNames);
                         if (verifiedPath != null) {

@@ -268,7 +268,12 @@ public class SimpleCheckoutModel extends AbstractModel {
                                     }
                                 });
                             } else {
-                                throw new IllegalArgumentException(String.format("Ref %s was not found remotely so could not be checked out.", fullRefName));
+                                // e.g. the branch was deleted after the link had been created
+                                logger.warn("Ref {} was not found remotely so could not be checked out.", ref);
+                                VcsNotifier.getInstance(lastOpenedProject).notifyImportantWarning(
+                                        null,
+                                        TfPluginBundle.message(TfPluginBundle.KEY_CHECKOUT_DIALOG_TITLE),
+                                        TfPluginBundle.message(TfPluginBundle.KEY_CHECKOUT_ERRORS_BRANCH_NOT_FOUND, ref));
                             }
                         }
                     });

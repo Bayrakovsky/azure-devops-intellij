@@ -10,6 +10,7 @@ import com.microsoft.alm.workitemtracking.webapi.WorkItemTrackingHttpClient;
 import com.microsoft.alm.workitemtracking.webapi.models.Wiql;
 import com.microsoft.alm.workitemtracking.webapi.models.WorkItem;
 import com.microsoft.alm.workitemtracking.webapi.models.WorkItemExpand;
+import com.microsoft.alm.workitemtracking.webapi.models.WorkItemLink;
 import com.microsoft.alm.workitemtracking.webapi.models.WorkItemQueryResult;
 import com.microsoft.alm.workitemtracking.webapi.models.WorkItemReference;
 import org.slf4j.Logger;
@@ -19,8 +20,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public class WorkItemLookupOperation extends Operation {
     private static final Logger logger = LoggerFactory.getLogger(WorkItemLookupOperation.class);
@@ -119,6 +122,26 @@ public class WorkItemLookupOperation extends Operation {
         }
     }
 
+    /**
+     * A flat query returns work items. A query for a tree or for linked work items returns links instead: every work item
+     * is the target of at least one of them, the ones without a parent have a link without a source.
+     */
+    private static Set<Integer> getWorkItemIds(final WorkItemQueryResult result) {
+        final Set<Integer> ids = new LinkedHashSet<Integer>();
+        if (result.getWorkItems() != null) {
+            for (final WorkItemReference workItem : result.getWorkItems()) {
+                ids.add(workItem.getId());
+            }
+        } else if (result.getWorkItemRelations() != null) {
+            for (final WorkItemLink link : result.getWorkItemRelations()) {
+                if (link.getTarget() != null) {
+                    ids.add(link.getTarget().getId());
+                }
+            }
+        }
+        return ids;
+    }
+
     protected void doLookup(final ServerContext context, final WitInputs witInputs) {
         final WorkItemTrackingHttpClient witHttpClient = context.getWitHttpClient();
 
@@ -129,8 +152,8 @@ public class WorkItemLookupOperation extends Operation {
         WorkItemQueryResult result = witHttpClient.queryByWiql(wiql, getTeamProjectId(context, repositoryContext));
 
         int count = 0;
-        final List<WorkItemReference> itemRefs = result.getWorkItems();
-        final int maxCount = Math.min(itemRefs.size(), MAX_WORK_ITEM_COUNT);
+        final Set<Integer> foundIds = getWorkItemIds(result);
+        final int maxCount = Math.min(foundIds.size(), MAX_WORK_ITEM_COUNT);
         logger.info("WorkItemLookupOperation.doLookup() found " + maxCount);
         if (maxCount == 0) {
             return; //no workitem ids matched the wiql
@@ -138,9 +161,9 @@ public class WorkItemLookupOperation extends Operation {
 
         final List<Integer> ids = new IDList(maxCount);
         final Map<Integer, Integer> workItemOrderMap = new HashMap<Integer, Integer>(maxCount);
-        for (WorkItemReference itemRef : itemRefs) {
-            ids.add(itemRef.getId());
-            workItemOrderMap.put(itemRef.getId(), count);
+        for (final Integer id : foundIds) {
+            ids.add(id);
+            workItemOrderMap.put(id, count);
             count++;
             if (count >= MAX_WORK_ITEM_COUNT) {
                 break;

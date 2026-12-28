@@ -11,7 +11,6 @@ import com.intellij.openapi.vcs.ProjectLevelVcsManager;
 import com.microsoft.alm.plugin.external.models.Workspace;
 import com.microsoft.alm.plugin.idea.tfvc.core.TFSVcs;
 import com.microsoft.alm.plugin.idea.tfvc.core.TfvcWorkspaceLocator;
-import org.apache.commons.lang.StringUtils;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.File;
@@ -19,10 +18,17 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 public class TFVCUtil {
+    /**
+     * The TFS SDK names its service directory $tf on Windows and .tf elsewhere, and adds a number from 1 to 15 if the
+     * name is already taken.
+     */
+    private static final Pattern SERVICE_DIRECTORY =
+            Pattern.compile("(?:^|[/\\\\])[$.]tf(?:[1-9]|1[0-5])?(?:$|[/\\\\])", Pattern.CASE_INSENSITIVE);
 
     public static boolean isFileUnderTFVCMapping(@NotNull Project project, FilePath filePath) {
         List<FilePath> workspaceMappings = getMappingsFromWorkspace(project);
@@ -96,9 +102,15 @@ public class TFVCUtil {
      * Determines whether the file is in the TFVC service directory ($tf or .tf).
      */
     public static boolean isInServiceDirectory(FilePath filePath) {
-        String path = filePath.getPath();
-        return StringUtils.containsIgnoreCase(path, "$tf")
-                || StringUtils.containsIgnoreCase(path, ".tf");
+        return isInServiceDirectory(filePath.getPath());
+    }
+
+    /**
+     * Determines whether the path contains a TFVC service directory. Only whole path components count: names such as
+     * .tfignore, main.tf or Company.Tfs belong to ordinary files.
+     */
+    public static boolean isInServiceDirectory(String path) {
+        return SERVICE_DIRECTORY.matcher(path).find();
     }
 
     private static List<FilePath> getMappingsFromWorkspace(@NotNull Project project) {
@@ -109,7 +121,9 @@ public class TFVCUtil {
 
         List<FilePath> mappingPaths = new ArrayList<FilePath>();
         for (Workspace.Mapping mapping : workspace.getMappings()) {
-            mappingPaths.add(new LocalFilePath(mapping.getLocalPath(), true));
+            if (!mapping.isCloaked()) { // a cloaked folder has no local path
+                mappingPaths.add(new LocalFilePath(mapping.getLocalPath(), true));
+            }
         }
 
         return mappingPaths;

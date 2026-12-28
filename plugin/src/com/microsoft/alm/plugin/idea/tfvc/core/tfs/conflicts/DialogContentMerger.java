@@ -31,23 +31,30 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.util.io.StreamUtil;
 import com.intellij.openapi.vcs.VcsBundle;
+import com.intellij.openapi.vcs.VcsException;
 import com.intellij.openapi.vcs.history.VcsRevisionNumber;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.microsoft.alm.common.utils.ArgumentHelper;
+import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
+import com.microsoft.alm.plugin.idea.tfvc.exceptions.MergeFailedException;
 import com.microsoft.alm.plugin.idea.tfvc.ui.resolve.ContentTriplet;
 
 import java.io.File;
 import java.util.Arrays;
-import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
 public class DialogContentMerger implements ContentMerger {
 
     public boolean mergeContent(final ContentTriplet contentTriplet, final Project project, final VirtualFile localFile,
-                                final VcsRevisionNumber serverVersion) {
+                                final VcsRevisionNumber serverVersion) throws VcsException {
         ArgumentHelper.checkIfFileWriteable(new File(localFile.getPath()));
 
-        Document document = Objects.requireNonNull(FileDocumentManager.getInstance().getDocument(localFile));
+        final Document document = FileDocumentManager.getInstance().getDocument(localFile);
+        if (document == null) {
+            throw new MergeFailedException(
+                    TfPluginBundle.message(TfPluginBundle.KEY_TFVC_CONFLICT_MERGE_ERROR_CANNOT_MERGE_BINARY, localFile.getPresentableUrl()), true);
+        }
+
         final String mergeWindowTitle = VcsBundle.message(
                 "multiple.file.merge.request.title",
                 FileUtil.toSystemDependentName(localFile.getPresentableUrl()));
@@ -76,6 +83,13 @@ public class DialogContentMerger implements ContentMerger {
 
         DiffManager.getInstance().showMerge(project, request);
 
-        return result.get() != MergeResult.CANCEL;
+        // Without a result nothing was merged
+        if (result.get() == null || result.get() == MergeResult.CANCEL) {
+            return false;
+        }
+
+        // The conflict will be marked as resolved, so the merged text must not exist only in the editor
+        FileDocumentManager.getInstance().saveDocument(document);
+        return true;
     }
 }

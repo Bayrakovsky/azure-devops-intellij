@@ -3,6 +3,7 @@
 
 package com.microsoft.alm.plugin.idea.common.services;
 
+import com.jetbrains.rd.util.reactive.RdFault;
 import com.microsoft.alm.plugin.exceptions.LocalizedException;
 import com.microsoft.alm.plugin.exceptions.TeamServicesException;
 import com.microsoft.alm.plugin.external.exceptions.ToolException;
@@ -13,6 +14,7 @@ import org.apache.commons.lang.StringUtils;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
 
 /**
  * Provides an implementation for string localization in IntelliJ
@@ -45,11 +47,13 @@ public class LocalizationServiceImpl implements LocalizationService {
      * @return localized string
      */
     public String getExceptionMessage(Throwable t) {
-        // Unwrap a CompletionException:
-        if (t instanceof CompletionException) {
-            Throwable cause = t.getCause();
-            if (cause != null)
-                return getExceptionMessage(cause);
+        if (isWrapper(t)) {
+            return getExceptionMessage(t.getCause());
+        }
+
+        // The own message of an error received from the reactive client contains its whole stack trace.
+        if (t instanceof RdFault && StringUtils.isNotEmpty(((RdFault) t).getReasonMessage())) {
+            return ((RdFault) t).getReasonMessage();
         }
 
         //get exception message
@@ -85,6 +89,17 @@ public class LocalizationServiceImpl implements LocalizationService {
         return message;
     }
 
+    /**
+     * Whether the exception only carries another one and has nothing to tell the user by itself.
+     */
+    private static boolean isWrapper(final Throwable t) {
+        final Throwable cause = t.getCause();
+        return cause != null
+                && (t instanceof CompletionException
+                || t instanceof ExecutionException
+                || StringUtils.equals(t.getMessage(), cause.toString())); // e.g. new RuntimeException(cause)
+    }
+
     private static final Map<String, String> keysMap = new HashMap<String, String>() {
         {
             // Exception messages
@@ -100,6 +115,7 @@ public class LocalizationServiceImpl implements LocalizationService {
 
             // Tool Exception messages
             put(ToolException.KEY_TF_BAD_EXIT_CODE, "ToolException.TF.BadExitCode");
+            put(ToolException.KEY_TF_RUN_FAILED, "ToolException.TF.RunFailed");
             put(ToolException.KEY_TF_DOLLAR_IN_PATH, "ToolException.TF.DollarInPath");
             put(ToolException.KEY_TF_HOME_NOT_SET, TfPluginBundle.KEY_TOOLEXCEPTION_TF_HOME_NOT_SET);
             put(ToolException.KEY_TF_EXE_NOT_FOUND, "ToolException.TF.ExeNotFound");
@@ -111,6 +127,7 @@ public class LocalizationServiceImpl implements LocalizationService {
             put(ToolException.KEY_TF_BRANCH_EXISTS, "ToolException.TF.BranchExists");
             put(ToolException.KEY_TF_OOM, "ToolException.TF.OOM");
             put(ToolException.KEY_TF_AUTH_FAIL, "ToolException.TF.Auth.Fail");
+            put(ToolException.KEY_TF_CLIENT_STOPPED, TfPluginBundle.KEY_TFVC_CLIENT_STOPPED);
             put(ToolException.KEY_TF_VS_MIN_VERSION_WARNING, "ToolException.VS.MinVersionWarning");
         }
     };

@@ -110,7 +110,9 @@ public class VcsWorkItemsModel extends TabModelImpl<WorkItemsTableModel> {
             return;
         }
 
-        final ServerContext context = ServerContextManager.getInstance().get(repositoryContext.getUrl());
+        final String gitRemoteUrl = repositoryContext.getUrl();
+        final ServerContextManager serverContextManager = ServerContextManager.getInstance();
+        final ServerContext savedContext = serverContextManager.get(gitRemoteUrl);
         final WorkItem workItem = selectedWorkItems.get(0); // TODO: associate multiple work items with a branch
 
         // call the Create Branch dialog and get the branch name from the user
@@ -124,6 +126,17 @@ public class VcsWorkItemsModel extends TabModelImpl<WorkItemsTableModel> {
                 OperationExecutor.getInstance().submitOperationTask(new Runnable() {
                     @Override
                     public void run() {
+                        // the user may have signed out since the work items were loaded
+                        final ServerContext context = savedContext != null
+                                ? savedContext
+                                : serverContextManager.createContextFromGitRemoteUrl(gitRemoteUrl, true);
+                        if (context == null) {
+                            VcsNotifier.getInstance(project).notifyError(null,
+                                    TfPluginBundle.message(TfPluginBundle.KEY_CREATE_BRANCH_ERRORS_AUTHENTICATION_FAILED_TITLE),
+                                    TfPluginBundle.message(TfPluginBundle.KEY_ERRORS_AUTH_NOT_SUCCESSFUL, gitRemoteUrl));
+                            return;
+                        }
+
                         // do branch creation
                         final boolean wasBranchCreated = controller.createBranch(context);
 
@@ -150,7 +163,7 @@ public class VcsWorkItemsModel extends TabModelImpl<WorkItemsTableModel> {
                     }
                 });
             } catch (Exception e) {
-                logger.error("Failed to create a branch and associate it with a work item", e);
+                logger.warn("Failed to create a branch and associate it with a work item", e);
             }
         }
     }
@@ -189,11 +202,11 @@ public class VcsWorkItemsModel extends TabModelImpl<WorkItemsTableModel> {
                     //retry creating the branch with new context and authentication info
                     return createWorkItemBranchAssociation(newContext, branchName, workItemId);
                 } else {
-                    logger.error("createWorkItemBranchAssociation isNotAuthorizedError and failed to create a new context to use");
+                    logger.warn("createWorkItemBranchAssociation isNotAuthorizedError and failed to create a new context to use");
                     return false;
                 }
             } else {
-                logger.error("createWorkItemBranchAssociation experienced an exception while associating a work item and branch", t);
+                logger.warn("createWorkItemBranchAssociation experienced an exception while associating a work item and branch", t);
                 return false;
             }
         }

@@ -11,6 +11,7 @@ import com.microsoft.alm.core.webapi.model.TeamProjectReference;
 import com.microsoft.alm.plugin.AbstractTest;
 import com.microsoft.alm.plugin.authentication.AuthHelper;
 import com.microsoft.alm.plugin.authentication.AuthenticationInfo;
+import com.microsoft.alm.plugin.authentication.AuthenticationListener;
 import com.microsoft.alm.plugin.authentication.AuthenticationProvider;
 import com.microsoft.alm.plugin.context.rest.ConnectionData;
 import com.microsoft.alm.plugin.context.rest.LocationServiceData;
@@ -28,6 +29,7 @@ import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
 
+import javax.swing.SwingUtilities;
 import javax.ws.rs.NotAuthorizedException;
 import javax.ws.rs.client.Client;
 import java.net.URI;
@@ -37,6 +39,11 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -494,6 +501,220 @@ public class ServerContextManagerTest extends AbstractTest {
             Assert.assertEquals(authInfo, manager.get(serverURL1).getAuthenticationInfo());
             Assert.assertNotEquals(authInfo, manager.get(serverURL2).getAuthenticationInfo());
             Assert.assertEquals(authInfo, manager.get(serverURL3).getAuthenticationInfo());
+        }
+    }
+
+    /** Two open projects of one collection must not push each other out and be validated again before every operation. */
+    @Test
+    public void createContextFromTfvcServerUrl_twoTeamProjectsOfOneCollection() {
+        final URI uri = URI.create("http://server:8080/tfs/collection");
+        final AuthenticationInfo info = new AuthenticationInfo("user", "pass", uri.toString(), "user");
+        final TfvcManager manager = new TfvcManager();
+        manager.add(createTfvcContext(uri, info, "First"));
+
+        final ServerContext second = manager.createContextFromTfvcServerUrl(uri, "Second", false);
+        final ServerContext first = manager.createContextFromTfvcServerUrl(uri, "First", false);
+
+        Assert.assertEquals("Second", second.getTeamProjectReference().getName());
+        Assert.assertEquals("First", first.getTeamProjectReference().getName());
+        Assert.assertSame(second, manager.createContextFromTfvcServerUrl(uri, "second", false));
+        Assert.assertSame(first, manager.createContextFromTfvcServerUrl(uri, "First", false));
+        Assert.assertEquals("Only the second project had to be checked on the server", 1, manager.validations);
+    }
+
+    @Test
+    public void createContextFromTfvcServerUrl_newCredentialsAreUsed() {
+        final URI uri = URI.create("http://server:8080/tfs/collection");
+        final TfvcManager manager = new TfvcManager();
+        manager.add(createTfvcContext(uri, new AuthenticationInfo("user", "old", uri.toString(), "user"), "First"));
+        manager.createContextFromTfvcServerUrl(uri, "Second", false);
+        manager.createContextFromTfvcServerUrl(uri, "First", false);
+
+        final AuthenticationInfo newInfo = new AuthenticationInfo("user", "new", uri.toString(), "user");
+        manager.add(createTfvcContext(uri, newInfo, "First"));
+
+        Assert.assertSame(newInfo, manager.createContextFromTfvcServerUrl(uri, "Second", false).getAuthenticationInfo());
+        Assert.assertSame(newInfo, manager.createContextFromTfvcServerUrl(uri, "First", false).getAuthenticationInfo());
+    }
+
+    /** A workspace may map the whole collection, then the IDE project does not belong to one team project. */
+    @Test
+    public void createContextFromTfvcServerUrl_noTeamProject() {
+        final URI uri = URI.create("http://server:8080/tfs/collection");
+        final AuthenticationInfo info = new AuthenticationInfo("user", "pass", uri.toString(), "user");
+        final TfvcManager manager = new TfvcManager();
+        final ServerContext context = createTfvcContext(uri, info, "First");
+        manager.add(context);
+
+        Assert.assertSame(context, manager.createContextFromTfvcServerUrl(uri, "", false));
+        Assert.assertEquals(0, manager.validations);
+    }
+
+    /** Several threads need the server when a project is opened, but the user has to see only one window. */
+    @Test
+    public void createContextFromTfvcServerUrl_userIsAskedOnlyOnce() throws Exception {
+        final URI uri = URI.create("http://server:8080/tfs/collection");
+        final AuthenticationInfo info = new AuthenticationInfo("user", "pass", uri.toString(), "user");
+        final SignInManager manager = new SignInManager(info);
+
+        final List<ServerContext> contexts = manager.runInTwoThreads(() -> manager.createContextFromTfvcServerUrl(uri, "First", true));
+
+        Assert.assertEquals(1, manager.windows.get());
+        Assert.assertSame(info, contexts.get(0).getAuthenticationInfo());
+        Assert.assertSame(contexts.get(0), contexts.get(1));
+    }
+
+    @Test
+    public void createContextFromTfvcServerUrl_refusalIsValidForWaitingThreads() throws Exception {
+        final URI uri = URI.create("http://server:8080/tfs/collection");
+        final SignInManager manager = new SignInManager(null);
+
+        final List<ServerContext> contexts = manager.runInTwoThreads(() -> manager.createContextFromTfvcServerUrl(uri, "First", true));
+
+        Assert.assertEquals(1, manager.windows.get());
+        Assert.assertEquals(Arrays.asList(null, null), contexts);
+
+        // The next operation of the user asks again
+        Assert.assertNull(manager.createContextFromTfvcServerUrl(uri, "First", true));
+        Assert.assertEquals(2, manager.windows.get());
+    }
+
+    @Test
+    public void updateAuthenticationInfo_userIsAskedOnlyOnce() throws Exception {
+        final URI uri = URI.create("http://server:8080/tfs/collection");
+        final AuthenticationInfo newInfo = new AuthenticationInfo("user", "new", uri.toString(), "user");
+        final SignInManager manager = new SignInManager(newInfo);
+        manager.add(createTfvcContext(uri, new AuthenticationInfo("user", "old", uri.toString(), "user"), "First"));
+
+        final List<ServerContext> contexts = manager.runInTwoThreads(() -> manager.updateAuthenticationInfo(uri.toString()));
+
+        Assert.assertEquals(1, manager.windows.get());
+        Assert.assertSame(newInfo, contexts.get(0).getAuthenticationInfo());
+        Assert.assertSame(newInfo, contexts.get(1).getAuthenticationInfo());
+    }
+
+    @Test
+    public void getAuthenticationInfo_differentServersDoNotWaitForEachOther() throws Exception {
+        final AuthenticationInfo info = new AuthenticationInfo("user", "pass", "http://server", "user");
+        final SignInManager manager = new SignInManager(info);
+        final AtomicInteger number = new AtomicInteger();
+
+        manager.runInTwoThreads(() -> manager.getAuthenticationInfo(URI.create("http://server" + number.incrementAndGet()), true));
+
+        Assert.assertEquals(2, manager.windows.get());
+        Assert.assertEquals(2, manager.windowsAtOnce.get());
+    }
+
+    /** The window is shown by another thread, which would wait for the UI thread forever. */
+    @Test(timeout = 30000)
+    public void getAuthenticationInfo_uiThreadDoesNotWaitForTheUser() throws Exception {
+        final URI uri = URI.create("http://server:8080/tfs/collection");
+        final AuthenticationInfo info = new AuthenticationInfo("user", "pass", uri.toString(), "user");
+        final SignInManager manager = new SignInManager(info);
+
+        final FutureTask<AuthenticationInfo> request = new FutureTask<>(() -> manager.getAuthenticationInfo(uri, true));
+        SwingUtilities.invokeAndWait(request);
+
+        Assert.assertNull(request.get());
+        Assert.assertEquals(0, manager.windows.get());
+    }
+
+    @Test
+    public void getAuthenticationInfo_addressWithoutScheme() {
+        final AuthenticationInfo info = new AuthenticationInfo("user", "pass", "server", "user");
+
+        Assert.assertSame(info, new SignInManager(info).getAuthenticationInfo(URI.create("server"), true));
+    }
+
+    private static ServerContext createTfvcContext(final URI uri, final AuthenticationInfo info, final String teamProjectName) {
+        final TeamProjectCollectionReference collection = new TeamProjectCollectionReference();
+        collection.setName("collection");
+        return new ServerContextBuilder().type(ServerContext.Type.TFS).uri(uri).authentication(info).userId(UUID.randomUUID())
+                .collection(collection).teamProject(createProject(teamProjectName)).build();
+    }
+
+    /** Shows a "window" that the user answers as soon as both threads of the test wait. */
+    private static class SignInManager extends TfvcManager implements AuthenticationProvider {
+        private final AuthenticationInfo answer;
+        private final AtomicInteger windows = new AtomicInteger();
+        private final AtomicInteger openWindows = new AtomicInteger();
+        private final AtomicInteger windowsAtOnce = new AtomicInteger();
+        private volatile List<Thread> threads = Collections.emptyList();
+
+        private SignInManager(final AuthenticationInfo answer) {
+            this.answer = answer;
+        }
+
+        private <T> List<T> runInTwoThreads(final Callable<T> request) throws Exception {
+            final FutureTask<T> first = new FutureTask<>(request);
+            final FutureTask<T> second = new FutureTask<>(request);
+            threads = Arrays.asList(new Thread(first), new Thread(second));
+            for (final Thread thread : threads) {
+                thread.setDaemon(true);
+                thread.start();
+            }
+
+            final T firstResult = first.get(30, TimeUnit.SECONDS);
+            final T secondResult = second.get(30, TimeUnit.SECONDS);
+            threads = Collections.emptyList();
+            return Arrays.asList(firstResult, secondResult);
+        }
+
+        @Override
+        public AuthenticationProvider getAuthenticationProvider(final String url) {
+            return this;
+        }
+
+        @Override
+        public void authenticateAsync(final String serverUri, final AuthenticationListener listener) {
+            windows.incrementAndGet();
+            windowsAtOnce.accumulateAndGet(openWindows.incrementAndGet(), Math::max);
+            final Thread window = new Thread(() -> {
+                final long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (System.nanoTime() < end && !threads.stream().allMatch(SignInManager::isWaiting)) {
+                    Thread.yield();
+                }
+                openWindows.decrementAndGet();
+                listener.authenticated(answer, null);
+            });
+            window.setDaemon(true);
+            window.start();
+        }
+
+        /** Waits for the answer to its own window or to the window of the other thread. */
+        private static boolean isWaiting(final Thread thread) {
+            final Thread.State state = thread.getState();
+            return state == Thread.State.TERMINATED
+                    || (state == Thread.State.WAITING || state == Thread.State.TIMED_WAITING)
+                    && Arrays.stream(thread.getStackTrace()).map(StackTraceElement::getClassName)
+                    .anyMatch(name -> name.equals(ReentrantLock.class.getName()) || name.equals(AuthHelper.class.getName()));
+        }
+
+        @Override
+        public AuthenticationInfo getAuthenticationInfo(final String serverUri) {
+            return null;
+        }
+
+        @Override
+        public boolean isAuthenticated(final String serverUri) {
+            return false;
+        }
+
+        @Override
+        public void clearAuthenticationDetails(final String serverUri) {
+        }
+    }
+
+    private static class TfvcManager extends ServerContextManager {
+        private int validations;
+
+        @Override
+        public ServerContext validateServerConnection(final ServerContext context) {
+            validations++;
+            final ServerContext validated = createTfvcContext(
+                    context.getUri(), context.getAuthenticationInfo(), context.getTeamProjectReference().getName());
+            add(validated);
+            return validated;
         }
     }
 

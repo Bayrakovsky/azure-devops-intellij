@@ -16,8 +16,10 @@ import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.util.Key;
 import com.intellij.openapi.util.SystemInfo;
+import com.intellij.util.io.BaseOutputReader;
 import com.jetbrains.rd.framework.impl.RdSecureString;
 import com.jetbrains.rd.util.lifetime.LifetimeDefinition;
+import com.jetbrains.rd.util.lifetime.LifetimeStatus;
 import com.jetbrains.rd.util.threading.SingleThreadScheduler;
 import com.microsoft.alm.plugin.authentication.AuthenticationInfo;
 import com.microsoft.alm.plugin.external.models.ExtendedItemInfo;
@@ -36,6 +38,8 @@ import com.microsoft.tfs.model.connector.TfsLocalPath;
 import com.microsoft.tfs.model.connector.TfsPath;
 import com.microsoft.tfs.model.connector.TfsWorkspaceInfo;
 import com.microsoft.tfs.model.connector.TfvcCheckoutResult;
+import com.microsoft.tfs.model.connector.TfvcRenameItem;
+import com.microsoft.tfs.model.connector.TfvcRenameResult;
 import org.jetbrains.annotations.NotNull;
 
 import java.nio.file.Path;
@@ -88,6 +92,13 @@ public class ReactiveTfvcClientHost {
                     getClientCommandLine(clientPath, connection.getPort(), logDirectory, clientHomeDir));
 
             ProcessHandler processHandler = new OSProcessHandler(commandLine) {
+                @NotNull
+                @Override
+                protected BaseOutputReader.Options readerOptions() {
+                    // The client works as long as the IDE and hardly prints anything
+                    return BaseOutputReader.Options.forMostlySilentProcess();
+                }
+
                 @Override
                 protected void notifyProcessTerminated(int exitCode) {
                     super.notifyProcessTerminated(exitCode);
@@ -126,6 +137,13 @@ public class ReactiveTfvcClientHost {
         myLifetime.terminate(false);
     }
 
+    /**
+     * @return false after the client process has stopped for any reason. Such a host has to be replaced.
+     */
+    public boolean isAlive() {
+        return myLifetime.getStatus() == LifetimeStatus.Alive;
+    }
+
     @NotNull
     private static GeneralCommandLine getClientCommandLine(
             Path clientExecutable,
@@ -148,7 +166,7 @@ public class ReactiveTfvcClientHost {
             if (memoryMb == null)
                 memoryMb = Integer.toString(REACTIVE_CLIENT_DEFAULT_MEMORY_LIMIT);
 
-            backendOptions = String.format("-Xmx%sm", memoryMb);
+            backendOptions = String.format("-Xmx%sm %s", memoryMb, ProcessHelper.XML_LIMITS_JAVA_ARGS);
         }
 
         ourLogger.info("Reactive client will be started with env " + REACTIVE_CLIENT_OPTIONS_ENV + "=" + backendOptions);
@@ -260,12 +278,11 @@ public class ReactiveTfvcClientHost {
                 .thenCompose(collection -> myConnection.checkoutFilesForEditAsync(collection, paths, recursive));
     }
 
-    public CompletionStage<Boolean> renameFileAsync(
+    public CompletionStage<TfvcRenameResult> renameFilesAsync(
             @NotNull ServerIdentification serverIdentification,
-            @NotNull TfsLocalPath oldPath,
-            @NotNull TfsLocalPath newPath) {
+            @NotNull List<TfvcRenameItem> items) {
         return getReadyCollectionAsync(serverIdentification)
-                .thenCompose(collection -> myConnection.renameFileAsync(collection, oldPath, newPath));
+                .thenCompose(collection -> myConnection.renameFilesAsync(collection, items));
     }
 
     @NotNull

@@ -20,6 +20,7 @@
 package com.microsoft.alm.plugin.idea.tfvc.ui;
 
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.ValidationInfo;
 import com.microsoft.alm.plugin.context.ServerContext;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
 import com.microsoft.alm.plugin.idea.common.ui.common.BaseDialogImpl;
@@ -98,6 +99,12 @@ public class MergeBranchDialog extends BaseDialogImpl {
         });
 
         return mergeBranchForm.getContentPanel();
+    }
+
+    @Override
+    protected ValidationInfo doValidate() {
+        final ValidationInfo targetError = mergeBranchForm.validateTarget();
+        return targetError != null ? targetError : super.doValidate();
     }
 
     protected void doOKAction() {

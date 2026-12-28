@@ -58,6 +58,13 @@ public class GetBaseVersionCommandTest extends AbstractCommandTest {
         Assert.assertEquals("C233", versionSpec.toString());
     }
 
+    /** The branches have never been merged yet. */
+    @Test
+    public void testParseOutput_noMerges() {
+        final GetBaseVersionCommand cmd = new GetBaseVersionCommand(null, "/work/folder", "$/path/server/file.txt", "$/path/server/originalFile.txt");
+        Assert.assertNull(cmd.parseOutput("", "No merge history entries were found for the target item.\n"));
+    }
+
     @Test(expected = RuntimeException.class)
     public void testParseOutput_errors() {
         final GetBaseVersionCommand cmd = new GetBaseVersionCommand(null, "/work/folder", "$/path/server/file.txt", "$/path/server/originalFile.txt");

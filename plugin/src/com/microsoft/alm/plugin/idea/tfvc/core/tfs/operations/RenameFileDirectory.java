@@ -41,6 +41,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.nio.file.Paths;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -90,11 +91,10 @@ public class RenameFileDirectory {
                 RenameUtil.doRenameGenericNamedElement(element, newName, usages, listener);
             } else {
                 logger.info("Renaming file thru tf commandline");
-                if (!client.renameFile(
+                if (!client.renameFiles(
                         project,
                         serverContext,
-                        Paths.get(currentPath),
-                        Paths.get(newPath)))
+                        Collections.singletonMap(Paths.get(currentPath), Paths.get(newPath))).isRenamed())
                     throw new IncorrectOperationException("Couldn't rename file \"" + currentPath + "\" to \"" + newPath + "\"");
 
                 // Refresh VFS so the IDE picks up the rename performed outside the VFS layer.

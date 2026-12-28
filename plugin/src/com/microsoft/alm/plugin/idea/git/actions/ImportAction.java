@@ -10,6 +10,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vcs.VcsNotifier;
 import com.microsoft.alm.plugin.idea.common.resources.Icons;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
+import com.microsoft.alm.plugin.idea.common.services.LocalizationServiceImpl;
 import com.microsoft.alm.plugin.idea.git.ui.vcsimport.ImportController;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import org.slf4j.Logger;
@@ -57,7 +58,8 @@ public class ImportAction extends DumbAwareAction {
             //unexpected error
             logger.warn("ImportAction doActionPerformed failed unexpected error", t);
             VcsNotifier.getInstance(project).notifyError(null, TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_IMPORT),
-                    TfPluginBundle.message(TfPluginBundle.KEY_IMPORT_ERRORS_UNEXPECTED, t.getMessage()));
+                    TfPluginBundle.message(TfPluginBundle.KEY_IMPORT_ERRORS_UNEXPECTED,
+                            LocalizationServiceImpl.getInstance().getExceptionMessage(t)));
         }
     }
 }

@@ -28,6 +28,8 @@ import com.intellij.openapi.vcs.VcsException;
 import com.intellij.openapi.vcs.changes.CurrentContentRevision;
 import com.intellij.openapi.vcs.update.FileGroup;
 import com.intellij.openapi.vcs.update.UpdatedFiles;
+import com.intellij.openapi.util.Key;
+import com.intellij.openapi.util.Pair;
 import com.intellij.openapi.util.ThrowableComputable;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.vcsUtil.VcsUtil;
@@ -38,6 +40,7 @@ import com.microsoft.alm.plugin.external.commands.ResolveConflictsCommand;
 import com.microsoft.alm.plugin.external.models.ChangeSet;
 import com.microsoft.alm.plugin.external.models.Conflict;
 import com.microsoft.alm.plugin.external.models.MergeConflict;
+import com.microsoft.alm.plugin.external.models.MergeMapping;
 import com.microsoft.alm.plugin.external.models.MergeResults;
 import com.microsoft.alm.plugin.external.models.PendingChange;
 import com.microsoft.alm.plugin.external.models.RenameConflict;
@@ -45,6 +48,7 @@ import com.microsoft.alm.plugin.external.models.ServerStatusType;
 import com.microsoft.alm.plugin.external.models.VersionSpec;
 import com.microsoft.alm.plugin.external.utils.CommandUtils;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
+import com.microsoft.alm.plugin.idea.common.services.LocalizationServiceImpl;
 import com.microsoft.alm.plugin.idea.common.ui.common.ModelValidationInfo;
 import com.microsoft.alm.plugin.idea.common.utils.IdeaHelper;
 import com.microsoft.alm.plugin.idea.tfvc.core.TFSVcs;
@@ -68,13 +72,22 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Helper to resolve conflicts found when updating TFVC files
  */
 public class ResolveConflictHelper {
     private static final Logger logger = LoggerFactory.getLogger(ResolveConflictHelper.class);
+
+    /**
+     * The conflicts of merges that are not resolved yet. "tf merge" is the only command that tells their sources, so they
+     * are kept for the case that the user resolves the conflicts later.
+     */
+    private static final Key<List<MergeMapping>> UNRESOLVED_MERGES = Key.create("com.microsoft.alm.tfvc.UnresolvedMerges");
 
     @NotNull
     private final Project project;
@@ -84,6 +97,8 @@ public class ResolveConflictHelper {
     private final List<String> updateRoots;
     @Nullable
     private final MergeResults mergeResults;
+    // All the merges this helper has found conflicts of
+    private final Set<MergeMapping> foundMerges = Collections.synchronizedSet(new HashSet<>());
 
     public ResolveConflictHelper(final Project project,
                                  final UpdatedFiles updatedFiles,
@@ -114,6 +129,12 @@ public class ResolveConflictHelper {
         final ServerContext context = TFSVcs.getInstance(project).getServerContext(false);
 
         // Make sure that a merge is allowed
+        if (conflict.getType() == Conflict.ConflictType.WRITABLE) {
+            throw new MergeFailedException(TfPluginBundle.message(TfPluginBundle.KEY_TFVC_CONFLICT_MERGE_ERROR_CANNOT_MERGE_WRITABLE), true);
+        }
+        if (isOtherSideUnknown(conflict)) {
+            throw new MergeFailedException(TfPluginBundle.message(TfPluginBundle.KEY_TFVC_CONFLICT_MERGE_ERROR_CANNOT_MERGE_UNKNOWN), true);
+        }
         if (isDeleteConflict(conflict)) {
             throw new MergeFailedException(TfPluginBundle.message(TfPluginBundle.KEY_TFVC_CONFLICT_MERGE_ERROR_CANNOT_MERGE_DELETION), true);
         }
@@ -340,8 +361,8 @@ public class ResolveConflictHelper {
         } catch (VcsException e) {
             throw e;
         } catch (Exception e) {
-            logger.error("Error while resolving conflict: " + e.getMessage());
-            throw new VcsException(TfPluginBundle.message(TfPluginBundle.KEY_TFVC_CONFLICT_MERGE_ERROR, localPath, e.getMessage()));
+            logger.warn("Error while resolving conflict", e);
+            throw new VcsException(TfPluginBundle.message(TfPluginBundle.KEY_TFVC_CONFLICT_MERGE_ERROR, localPath, getMessage(e)));
         }
     }
 
@@ -400,12 +421,15 @@ public class ResolveConflictHelper {
                     final MergeConflict mergeConflict = (MergeConflict) conflict;
                     final String sourcePath = mergeConflict.getMapping().getFromServerItem();
                     final String targetPath = mergeConflict.getMapping().getToServerItem();
-                    final VersionSpec baseVersion = CommandUtils.getBaseVersion(context, workingFolder, sourcePath, targetPath);
+                    final Pair<String, Integer> base = CommandUtils.getMergeBase(context, workingFolder, sourcePath, targetPath);
+                    // usually there is no pending change of the file until the conflict is resolved
+                    final String date = originalChange != null ? originalChange.getDate() : StringUtils.EMPTY;
 
-                    original = TFSContentRevision.createRenameRevision(project, localPath,
-                            SystemHelper.toInt(baseVersion.getValue(), 1), originalChange.getDate(), sourcePath).getContent();
+                    original = base != null
+                            ? TFSContentRevision.createRenameRevision(project, localPath, base.second, date, base.first).getContent()
+                            : null;
                     serverChanges = TFSContentRevision.createRenameRevision(project, localPath,
-                            getMergeFromVersion(mergeConflict), originalChange.getDate(), sourcePath).getContent();
+                            getMergeFromVersion(mergeConflict), date, sourcePath).getContent();
                     myLocalChanges = CurrentContentRevision.create(localPath).getContent();
                 } else {
                     // get original contents of file
@@ -436,6 +460,11 @@ public class ResolveConflictHelper {
                         serverChanges = TFSContentRevision.createRenameRevision(project, renamePath, serverChange.getIdAsInt(), serverChange.getDate(), ((RenameConflict) conflict).getServerPath()).getContent();
                     } else {
                         final ChangeSet serverChange = CommandUtils.getLastHistoryEntryForAnyUser(context, conflictLocalPath);
+                        if (originalChange != null && CommandUtils.isMergeUnresolved(originalChange.getChangeTypes(),
+                                SystemHelper.toInt(originalChange.getVersion(), 0), serverChange.getIdAsInt())) {
+                            // The other side is not the last version of this file, so the changes of the source would be lost
+                            throw new MergeFailedException(TfPluginBundle.message(TfPluginBundle.KEY_TFVC_CONFLICT_MERGE_ERROR_CANNOT_MERGE_UNKNOWN), true);
+                        }
                         serverChanges = TFSContentRevision.create(project, localPath, serverChange.getIdAsInt(), serverChange.getDate()).getContent();
                     }
                 }
@@ -444,9 +473,11 @@ public class ResolveConflictHelper {
                 contentTriplet.localContent = myLocalChanges != null ? myLocalChanges : StringUtils.EMPTY;
                 contentTriplet.serverContent = serverChanges != null ? serverChanges : StringUtils.EMPTY;
             }
+        } catch (MergeFailedException e) {
+            throw e;
         } catch (Exception e) {
-            logger.error("Error loading contents for files");
-            throw new VcsException(TfPluginBundle.message(TfPluginBundle.KEY_TFVC_CONFLICT_LOAD_FAILED, localPath.getPresentableUrl(), e.getMessage()));
+            logger.warn("Error loading contents for files", e);
+            throw new VcsException(TfPluginBundle.message(TfPluginBundle.KEY_TFVC_CONFLICT_LOAD_FAILED, localPath.getPresentableUrl(), getMessage(e)));
         }
     }
 
@@ -484,6 +515,18 @@ public class ResolveConflictHelper {
         }
     }
 
+    private static boolean isOtherSideUnknown(final @NotNull Conflict conflict) {
+        switch (conflict.getType()) {
+            case RENAME:
+            case NAME_AND_CONTENT:
+                return !(conflict instanceof RenameConflict);
+            case MERGE:
+                return !(conflict instanceof MergeConflict);
+            default:
+                return false;
+        }
+    }
+
     public static boolean isNameConflict(final @NotNull Conflict conflict) {
         // Return true if this is a Rename conflict, Name and Content conflict, or a Merge(with rename) conflict
         return Conflict.ConflictType.RENAME.equals(conflict.getType()) ||
@@ -507,7 +550,8 @@ public class ResolveConflictHelper {
     }
 
     public static boolean isMergeConflict(final @NotNull Conflict conflict, final @Nullable ServerStatusType matchingChangeType) {
-        if (Conflict.ConflictType.MERGE.equals(conflict.getType())) {
+        // The source of a merge may be unknown
+        if (conflict instanceof MergeConflict) {
             final MergeConflict mergeConflict = (MergeConflict) conflict;
             if (matchingChangeType != null) {
                 return mergeConflict.getMapping().getChangeTypes().contains(matchingChangeType);
@@ -565,8 +609,8 @@ public class ResolveConflictHelper {
                     skip(Arrays.asList(conflict));
                 }
             } catch (Exception e) {
-                logger.error("Error while handling merge resolution: " + e.getMessage());
-                model.addError(ModelValidationInfo.createWithMessage(TfPluginBundle.message(TfPluginBundle.KEY_TFVC_CONFLICT_MERGE_ERROR, conflict.getLocalPath(), e.getMessage())));
+                logger.warn("Error while handling merge resolution", e);
+                model.addError(ModelValidationInfo.createWithMessage(TfPluginBundle.message(TfPluginBundle.KEY_TFVC_CONFLICT_MERGE_ERROR, conflict.getLocalPath(), getMessage(e))));
             }
         }
 
@@ -581,6 +625,46 @@ public class ResolveConflictHelper {
         }
     }
 
+    private static String getMessage(final Exception error) {
+        return LocalizationServiceImpl.getInstance().getExceptionMessage(error);
+    }
+
+    /**
+     * Returns the results of the current merge and the unresolved ones of the previous merges.
+     */
+    @Nullable
+    private MergeResults getKnownMerges() {
+        final List<MergeMapping> unresolvedMerges = project.getUserData(UNRESOLVED_MERGES);
+        if (unresolvedMerges == null || unresolvedMerges.isEmpty()) {
+            return mergeResults;
+        }
+
+        // The first mapping of a file is used, so the current merge goes first
+        final Set<MergeMapping> mappings = new LinkedHashSet<>();
+        if (mergeResults != null) {
+            mappings.addAll(mergeResults.getMappings());
+        }
+        mappings.addAll(unresolvedMerges);
+        return new MergeResults(new ArrayList<>(mappings), Collections.emptyList(), Collections.emptyList());
+    }
+
+    private void rememberUnresolvedMerges(final List<Conflict> conflicts) {
+        final List<MergeMapping> unresolvedMerges = new ArrayList<>();
+        for (final Conflict conflict : conflicts) {
+            if (conflict instanceof MergeConflict) {
+                unresolvedMerges.add(((MergeConflict) conflict).getMapping());
+            }
+        }
+        foundMerges.addAll(unresolvedMerges);
+
+        final List<MergeMapping> previousMerges = project.getUserData(UNRESOLVED_MERGES);
+        if (previousMerges != null) {
+            // The conflicts found before are resolved now, the others may be outside of the roots
+            previousMerges.stream().filter(merge -> !foundMerges.contains(merge)).forEach(unresolvedMerges::add);
+        }
+        project.putUserData(UNRESOLVED_MERGES, unresolvedMerges.isEmpty() ? null : unresolvedMerges);
+    }
+
     /**
      * Call command to find conflicts and add to table model
      * <p/>
@@ -589,11 +673,13 @@ public class ResolveConflictHelper {
     public void findConflicts(final ResolveConflictsModel model) throws VcsException {
         final List<Conflict> conflicts = new ArrayList<Conflict>();
         try {
+            final MergeResults knownMerges = getKnownMerges();
             for (final String updatePath : updateRoots) {
-                conflicts.addAll(CommandUtils.getConflicts(TFSVcs.getInstance(project).getServerContext(false), updatePath, mergeResults));
+                conflicts.addAll(CommandUtils.getConflicts(TFSVcs.getInstance(project).getServerContext(false), updatePath, knownMerges));
             }
+            rememberUnresolvedMerges(conflicts);
         } catch (Exception e) {
-            logger.error("Error while finding conflicts: " + e.getMessage());
+            logger.warn("Error while finding conflicts", e);
             throw new VcsException(TfPluginBundle.message(TfPluginBundle.KEY_TFVC_CONFLICT_LOAD_ERROR));
         }
 
@@ -610,6 +696,6 @@ public class ResolveConflictHelper {
             public void run() {
                 model.getConflictsTableModel().setConflicts(conflicts);
             }
-        });
+        }, true);
     }
 }

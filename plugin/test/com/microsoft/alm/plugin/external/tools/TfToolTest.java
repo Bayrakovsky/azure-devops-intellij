@@ -26,6 +26,7 @@ import org.mockito.junit.MockitoJUnitRunner;
 import java.io.File;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.when;
 
 @RunWith(MockitoJUnitRunner.class)
@@ -141,6 +142,21 @@ public class TfToolTest extends AbstractTest {
         setTfHome(null);
         when(SystemHelper.getEnvironmentVariable("PATH")).thenReturn(exeFile.getParent() + ";C\\path\\to\\bin");
         assertEquals(exeFile.getPath(), TfTool.tryDetectTf());
+    }
+
+    @Test
+    public void testTryDetectTf_PathOnUnix() throws Exception {
+        platform.when(Platform::isWindows).thenReturn(false);
+        setTfHome(null);
+        when(SystemHelper.getEnvironmentVariable("PATH")).thenReturn("/usr/bin:" + exeDirectory.getPath() + ":/bin");
+
+        final File unixTool = new File(exeDirectory, "tf");
+        assertTrue(unixTool.createNewFile());
+        try {
+            assertEquals(unixTool.getPath(), TfTool.tryDetectTf(new String[]{"tf"}, new File[0]));
+        } finally {
+            assertTrue(unixTool.delete());
+        }
     }
 
     @Test

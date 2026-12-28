@@ -19,14 +19,14 @@
 
 package com.microsoft.alm.plugin.idea.tfvc.core.revision;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vcs.FilePath;
 import com.intellij.openapi.vcs.VcsException;
-import com.intellij.openapi.vcs.changes.ContentRevision;
+import com.intellij.openapi.vcs.changes.ByteBackedContentRevision;
 import com.intellij.openapi.vcs.history.VcsRevisionNumber;
-import java.nio.charset.Charset;
-import java.nio.charset.StandardCharsets;
 import com.microsoft.alm.common.utils.ArgumentHelper;
+import com.microsoft.alm.plugin.idea.tfvc.core.TFSVcs;
 import com.microsoft.alm.plugin.idea.tfvc.core.tfs.TfsRevisionNumber;
 import com.microsoft.alm.plugin.idea.tfvc.exceptions.TfsException;
 import org.jetbrains.annotations.NonNls;
@@ -34,15 +34,20 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 
 /**
  * Creates a revision object for a file so that comparisons can be done between them
- * <p/>
- * TODO: Used to implement ContenRevision until recently when it was changed to ByteBackedContentRevision
- * TODO: That class does not exist in IntelliJ 14 or 15 so reverting that change back to ContentRevision for now
  */
-public abstract class TFSContentRevision implements ContentRevision {
+public abstract class TFSContentRevision implements ByteBackedContentRevision {
+    private static final String BYTE_ORDER_MARK = "\uFEFF";
+    // The mark of UTF-32LE starts with the one of UTF-16LE, so it has to be the first
+    private static final List<Charset> CHARSETS_WITH_MARK = List.of(StandardCharsets.UTF_8, Charset.forName("UTF-32LE"),
+            Charset.forName("UTF-32BE"), StandardCharsets.UTF_16LE, StandardCharsets.UTF_16BE);
 
     private final Project project;
 
@@ -133,30 +138,43 @@ public abstract class TFSContentRevision implements ContentRevision {
     public String getContent() throws VcsException {
         // Decode the downloaded bytes directly: this method may be called from background threads (e.g. the
         // pre-commit TODO check) where a synchronous VFS refresh of the temporary file is not possible.
-        final byte[] content = doGetContent();
+        final byte[] content = getContentAsBytes();
         if (content == null) {
             return null;
         }
-        final Charset charset = Objects.requireNonNullElse(getFile().getCharset(), StandardCharsets.UTF_8);
-        return new String(content, charset);
+        return decode(content, Objects.requireNonNullElse(getFile().getCharset(), StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Decodes a text. A byte order mark tells the charset, but it isn't a part of the text: the IDE removes it from the text
+     * of the local file as well.
+     */
+    @VisibleForTesting
+    static String decode(final byte[] content, final Charset defaultCharset) {
+        for (final Charset charset : CHARSETS_WITH_MARK) {
+            final byte[] mark = BYTE_ORDER_MARK.getBytes(charset);
+            if (content.length >= mark.length && Arrays.equals(mark, Arrays.copyOf(content, mark.length))) {
+                return new String(content, mark.length, content.length - mark.length, charset);
+            }
+        }
+        return new String(content, defaultCharset);
     }
 
     @Nullable
-    public byte[] doGetContent() throws VcsException {
+    @Override
+    public byte[] getContentAsBytes() throws VcsException {
         if (myContent == null) {
             try {
                 myContent = loadContent();
-            } catch (TfsException e) {
-                throw new VcsException(e);
-            } catch (IOException e) {
-                throw new VcsException(e);
+            } catch (TfsException | IOException e) {
+                throw TFSVcs.convertToVcsException(e);
             }
         }
         return myContent;
     }
 
     @Nullable
-    private byte[] loadContent() throws TfsException, IOException {
+    private byte[] loadContent() throws TfsException, IOException, VcsException {
         ArgumentHelper.checkNotNull(getFile(), "localPath");
         final TFSContentStore store = TFSContentStoreFactory.findOrCreate(getFile().getPath(), getChangeset(), getFilePath(), project);
         return store.loadContent();

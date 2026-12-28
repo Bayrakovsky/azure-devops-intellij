@@ -3,18 +3,13 @@
 
 package com.microsoft.alm.plugin.idea.tfvc.actions;
 
-import com.intellij.openapi.diagnostic.Logger;
-import com.intellij.openapi.progress.ProgressIndicator;
-import com.intellij.openapi.progress.ProgressManager;
-import com.intellij.openapi.progress.Task;
-import com.intellij.openapi.project.Project;
-import com.intellij.openapi.ui.Messages;
+import com.intellij.openapi.vcs.FilePath;
 import com.intellij.openapi.vcs.VcsException;
-import com.intellij.util.ui.UIUtil;
 import com.microsoft.alm.plugin.external.utils.TfvcCheckoutResultUtils;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
-import com.microsoft.alm.plugin.idea.common.services.LocalizationServiceImpl;
 import com.microsoft.alm.plugin.idea.tfvc.core.TfvcClient;
+import com.microsoft.alm.plugin.idea.tfvc.core.tfs.TfsFileUtil;
+import com.microsoft.alm.plugin.idea.tfvc.core.tfs.VersionControlPath;
 import com.microsoft.tfs.model.connector.TfvcCheckoutResult;
 import org.jetbrains.annotations.NotNull;
 
@@ -25,8 +20,6 @@ import java.util.stream.Collectors;
 
 public class CheckoutAction extends SimpleMultipleItemAction {
 
-    private static final Logger ourLogger = Logger.getInstance(CheckoutAction.class);
-
     public CheckoutAction() {
         super(
                 TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_CHECKOUT_TITLE),
@@ -35,32 +28,33 @@ public class CheckoutAction extends SimpleMultipleItemAction {
 
     @Override
     protected void execute(@NotNull MultipleItemActionContext actionContext) {
-        Project project = actionContext.project;
-        ProgressManager.getInstance().run(
-                new Task.Modal(
-                        project,
-                        TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_CHECKOUT_PROGRESS),
-                        false) {
-                    @Override
-                    public void run(@NotNull ProgressIndicator indicator) {
-                        TfvcClient client = TfvcClient.getInstance();
-                        List<Path> filePaths = actionContext.itemInfos.stream()
-                                .map(item -> Paths.get(item.getLocalItem()))
-                                .collect(Collectors.toList());
-                        TfvcCheckoutResult checkoutResult = client.checkoutForEdit(
-                                actionContext.project,
-                                actionContext.serverContext,
-                                filePaths,
-                                true);
-                        try {
-                            TfvcCheckoutResultUtils.verify(checkoutResult);
-                        } catch (VcsException e) {
-                            ourLogger.warn(e);
-                            UIUtil.invokeLaterIfNeeded(() -> Messages.showErrorDialog(
-                                    TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_CHECKOUT_TITLE),
-                                    LocalizationServiceImpl.getInstance().getExceptionMessage(e)));
-                        }
-                    }
-                });
+        // Errors are shown by the super class
+        runWithProgress(
+                actionContext,
+                () -> checkoutForEdit(actionContext),
+                TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_CHECKOUT_PROGRESS));
+    }
+
+    private static void checkoutForEdit(MultipleItemAction<?>.MultipleItemActionContext actionContext) {
+        List<Path> filePaths = actionContext.itemInfos.stream()
+                .map(item -> Paths.get(item.getLocalItem()))
+                .collect(Collectors.toList());
+        TfvcCheckoutResult checkoutResult = TfvcClient.getInstance().checkoutForEdit(
+                actionContext.project,
+                actionContext.serverContext,
+                filePaths,
+                true);
+
+        // The files of a server workspace have become writable, and there are new pending changes
+        FilePath[] refreshPaths = actionContext.itemInfos.stream()
+                .map(item -> VersionControlPath.getFilePath(item.getLocalItem(), item.isFolder()))
+                .toArray(FilePath[]::new);
+        TfsFileUtil.refreshAndInvalidate(actionContext.project, refreshPaths, true);
+
+        try {
+            TfvcCheckoutResultUtils.verify(checkoutResult);
+        } catch (VcsException e) {
+            actionContext.errors.add(e);
+        }
     }
 }

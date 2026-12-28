@@ -94,9 +94,17 @@ object TfsModel : Ext(TfsRoot) {
         field("errorMessages", immutableList(string))
     }
 
-    private val TfvcRenameRequest = structdef {
+    private val TfvcRenameItem = structdef {
         field("oldPath", TfsLocalPath)
         field("newPath", TfsLocalPath)
+    }
+
+    private val TfvcRenameResult = structdef {
+        field("isRenamed", bool)
+            .doc("Whether at least one item was renamed")
+        field("isSourceNotFound", bool)
+            .doc("Nothing was renamed because the items aren't under version control: they are new, ignored, or outside of the workspace")
+        field("errorMessages", immutableList(string))
     }
 
     private val TfsCollection = classdef {
@@ -125,13 +133,13 @@ object TfsModel : Ext(TfsRoot) {
             .doc("Scheduled deletion of the files")
 
         call("undoLocalChanges", immutableList(TfsPath), immutableList(TfsLocalPath))
-            .doc("Removes pending changes from a workspace, restoring the local disk files to match the state of the source control server before the change was made.")
+            .doc("Removes pending changes from a workspace, restoring the local disk files to match the state of the source control server before the change was made. Fails if some of the changes couldn't be undone.")
 
         call("checkoutFilesForEdit", TfvcCheckoutParameters, TfvcCheckoutResult)
             .doc("Makes one or more local files writable and creates \"edit\" pending changes for them in the current workspace.")
 
-        call("renameFile", TfvcRenameRequest, bool)
-            .doc("Creates a \"rename\" pending change, which moves or renames a file or folder. Returns success status")
+        call("renameFiles", immutableList(TfvcRenameItem), TfvcRenameResult)
+            .doc("Creates \"rename\" pending changes, which move or rename files or folders.")
     }
 
     private val TfsWorkspaceInfo = basestruct {

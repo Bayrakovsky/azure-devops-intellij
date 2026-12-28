@@ -24,6 +24,8 @@ import java.util.Collections;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -70,6 +72,19 @@ public class ResolveConflictsModelTest extends IdeaAbstractTest {
 
         assertEquals(1, resolveConflictsModel.getErrors().size());
         assertEquals(TfPluginBundle.message(TfPluginBundle.KEY_TFVC_CONFLICT_LOAD_ERROR), resolveConflictsModel.getErrors().get(0).getValidationMessage());
+    }
+
+    @Test
+    public void testHasConflicts() {
+        final ConflictsTableModel tableModel = new ConflictsTableModel();
+        final ResolveConflictsModel model = new ResolveConflictsModel(mockProject, mockResolveConflictHelper, tableModel);
+        assertFalse(model.hasConflicts());
+
+        tableModel.setConflicts(CONFLICTS);
+        assertTrue(model.hasConflicts());
+
+        tableModel.setConflicts(Collections.<Conflict>emptyList());
+        assertFalse(model.hasConflicts());
     }
 
     @Test

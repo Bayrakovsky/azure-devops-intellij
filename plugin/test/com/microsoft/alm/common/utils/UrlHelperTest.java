@@ -266,6 +266,35 @@ public class UrlHelperTest {
     }
 
     @Test
+    public void testSshGitUrls_azureDevOpsServices() {
+        for (final String url : new String[]{
+                "git@ssh.dev.azure.com:v3/org/My%20Project/My.Repo",
+                "ssh://git@ssh.dev.azure.com/v3/org/My%20Project/My.Repo",
+                "ssh://git@ssh.dev.azure.com:22/v3/org/My%20Project/My.Repo"}) {
+            assertTrue(url, UrlHelper.isSshGitRemoteUrl(url));
+            assertEquals(url, "https://dev.azure.com/org/My%20Project/_git/My.Repo", UrlHelper.getHttpsGitUrlFromSshUrl(url));
+        }
+
+        final String oldHostUrl = "org@vs-ssh.visualstudio.com:v3/org/project/repo";
+        assertTrue(UrlHelper.isSshGitRemoteUrl(oldHostUrl));
+        assertEquals("https://org.visualstudio.com/project/_git/repo", UrlHelper.getHttpsGitUrlFromSshUrl(oldHostUrl));
+    }
+
+    @Test
+    public void testSshGitUrls_webLinks() {
+        final String url = "git@ssh.dev.azure.com:v3/org/project/repo";
+        assertEquals("https://dev.azure.com/org/project/_git/repo/commit/abc", UrlHelper.getCommitURI(url, "abc").toString());
+        assertEquals("https://dev.azure.com/org/project/_git/repo#path=%2Fa.txt&version=GBmain",
+                UrlHelper.getFileURI(url, "%2Fa.txt", "main").toString());
+    }
+
+    @Test
+    public void testEncode_space() {
+        // A plus means a space only in a query, but the web portal reads the path of a file from the fragment as well
+        assertEquals("%2Fmy%20folder%2Fa%2Bb.txt", UrlHelper.encode("/my folder/a+b.txt"));
+    }
+
+    @Test
     public void testParseUriForBranch_Happy() {
         String uri = "vstfs:///Git/Ref/00000000-0000-0000-0000-000000000000%2F11111111-1111-1111-1111-111111111111%2FGBMy%2FBranch%2FName";
         assertEquals("My/Branch/Name", UrlHelper.parseUriForBranch(uri));

@@ -7,6 +7,7 @@ import com.google.common.collect.ImmutableList;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.Messages;
+import com.microsoft.alm.core.webapi.model.TeamProjectCollectionReference;
 import com.microsoft.alm.core.webapi.model.TeamProjectReference;
 import com.microsoft.alm.plugin.authentication.AuthHelper;
 import com.microsoft.alm.plugin.authentication.AuthTypes;
@@ -57,6 +58,8 @@ public class TeamServicesSettingsModelTest extends IdeaAbstractTest {
     private GitRepository mockRepo_TfsLastUsedUrl;
     @Mock
     private TeamProjectReference mockProfRef2;
+    @Mock
+    private TeamProjectCollectionReference mockCollection;
     @Mock
     private ProgressManager mockProgressManager;
 
@@ -192,6 +195,34 @@ public class TeamServicesSettingsModelTest extends IdeaAbstractTest {
                         eq(TfPluginBundle.message(TfPluginBundle.KEY_SETTINGS_PASSWORD_MGT_DIALOG_DELETE_TITLE)),
                         any()),
                 times(1));
+    }
+
+    @Test
+    public void testDeletePasswords_SortedTable() {
+        // The user has sorted the table in the reverse order
+        teamServicesSettingsModel.getTableModel().setSelectionConverter(viewRowIndex -> 1 - viewRowIndex);
+        teamServicesSettingsModel.getTableModel().addServerContexts(
+                new ArrayList<ServerContext>(ImmutableList.of(mockServerContext_GitRepo, mockServerContext_TfvcRepo)));
+        final ServerContext firstVisibleContext = teamServicesSettingsModel.getTableModel().getServerContext(1);
+        teamServicesSettingsModel.getTableSelectionModel().setSelectionInterval(0, 0);
+        messagesStatic.when(() -> Messages.showYesNoDialog(any(Project.class), any(), any(), any())).thenReturn(Messages.YES);
+
+        teamServicesSettingsModel.deletePasswords();
+
+        assertEquals(ImmutableList.of(firstVisibleContext), teamServicesSettingsModel.getDeleteContexts());
+    }
+
+    @Test
+    public void testLoadSettings_WholeCollection() {
+        // The workspace is mapped to the root of the collection, so there is no team project
+        when(mockServerContext_NoRepo.getTeamProjectCollectionReference()).thenReturn(mockCollection);
+        when(mockServerContext_NoRepo.getUri()).thenReturn(URI.create("http://server/tfs/collection"));
+
+        teamServicesSettingsModel.loadSettings();
+
+        assertEquals(3, teamServicesSettingsModel.getTableModel().getRowCount());
+        assertEquals(mockServerContext_NoRepo, teamServicesSettingsModel.getTableModel().getServerContext(0));
+        assertEquals("$/", teamServicesSettingsModel.getTableModel().getValueAt(0, 0));
     }
 
     @Test

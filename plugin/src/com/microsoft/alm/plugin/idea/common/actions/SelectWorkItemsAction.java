@@ -8,6 +8,7 @@ import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.actionSystem.DataContext;
 import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.vcs.CheckinProjectPanel;
 import com.intellij.openapi.vcs.CommitMessageI;
 import com.intellij.openapi.vcs.VcsDataKeys;
@@ -17,16 +18,10 @@ import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
 import com.microsoft.alm.plugin.idea.common.ui.workitem.SelectWorkItemsDialog;
 import com.microsoft.alm.plugin.idea.common.utils.IdeaHelper;
 import com.microsoft.alm.plugin.idea.common.utils.VcsHelper;
-import com.microsoft.alm.plugin.idea.git.utils.TfGitHelper;
-import com.microsoft.alm.plugin.idea.tfvc.core.TFSVcs;
 import org.apache.commons.lang.StringUtils;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 
 public class SelectWorkItemsAction extends DumbAwareAction {
-    public static final Logger logger = LoggerFactory.getLogger(SelectWorkItemsAction.class);
-
     public SelectWorkItemsAction() {
         super(TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_SELECT_WORK_ITEMS_TITLE),
                 TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_SELECT_WORK_ITEMS_MSG),
@@ -45,18 +40,7 @@ public class SelectWorkItemsAction extends DumbAwareAction {
 
         // for all other IDEs make the button visible but disable it if a repo can't be detected or critical information is missing
         anActionEvent.getPresentation().setVisible(true);
-        boolean disableButton;
-        try {
-            // project might be null or in an unexpected state if it not a TFS repo which causes exceptions to be thrown
-            // this is a weird situation since the Commit dialog can be brought up in many situations
-            disableButton = (project == null || (TfGitHelper.getTfGitRepository(project) == null && TFSVcs.getInstance(project) == null) ||
-                    VcsHelper.getRepositoryContext(project) == null);
-        } catch (Exception e) {
-            logger.warn("Exception finding if project is TFS for work item association", e);
-            disableButton = true;
-        }
-
-        if (disableButton) {
+        if (!VcsHelper.isVstsRepo(project)) {
             anActionEvent.getPresentation().setEnabled(false);
             // change hover text to explain why button is disabled
             anActionEvent.getPresentation().setText(TfPluginBundle.message(TfPluginBundle.KEY_ERRORS_NOT_TFS_REPO,
@@ -76,6 +60,12 @@ public class SelectWorkItemsAction extends DumbAwareAction {
         final CommitMessageI commitMessageI = (panel instanceof CommitMessageI) ? (CommitMessageI) panel : VcsDataKeys.COMMIT_MESSAGE_CONTROL.getData(dc);
 
         if (commitMessageI != null && project != null) {
+            if (VcsHelper.getRepositoryContext(project) == null) {
+                Messages.showErrorDialog(project, TfPluginBundle.message(TfPluginBundle.KEY_WORKSPACE_DIALOG_ERRORS_CONTEXT_FAILED),
+                        TfPluginBundle.message(TfPluginBundle.KEY_WIT_SELECT_DIALOG_TITLE));
+                return;
+            }
+
             String commitMessage = "";
             // Attempt to append the message instead of overwriting it
             if (commitMessageI instanceof CheckinProjectPanel) {

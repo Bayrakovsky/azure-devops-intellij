@@ -41,11 +41,24 @@ public class ResolveConflictControllerTest extends IdeaAbstractTest {
     public void testConstructor() {
         verify(mockDialog).addActionListener(controller);
         verify(mockModel).addObserver(controller);
-        verify(mockModel).loadConflicts();
         verify(mockDialog).setConflictsTableModel(any());
         verify(mockModel).getConflictsTableModel();
+        verify(mockModel).hasErrors();
+        verify(mockDialog).displayError(null);
         verifyNoMoreInteractions(mockDialog);
         verifyNoMoreInteractions(mockModel);
+    }
+
+    /** The conflicts are loaded before the window is created, so nobody listens to the model at that time. */
+    @Test
+    public void testConstructor_ErrorWhileLoading() {
+        reset(mockDialog, mockModel);
+        when(mockModel.hasErrors()).thenReturn(true);
+        when(mockModel.getErrors()).thenReturn(ImmutableList.of(ModelValidationInfo.createWithMessage("Error")));
+
+        new ResolveConflictsController(mockDialog, mockModel);
+
+        verify(mockDialog).displayError("Error");
     }
 
     @Test

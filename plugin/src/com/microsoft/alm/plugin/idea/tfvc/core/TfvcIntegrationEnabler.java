@@ -116,7 +116,7 @@ public class TfvcIntegrationEnabler extends VcsIntegrationEnabler {
                         return null;
                     }
 
-                    ourLogger.error(error);
+                    ourLogger.warn(error);
                     return null;
                 });
     }
@@ -337,7 +337,7 @@ public class TfvcIntegrationEnabler extends VcsIntegrationEnabler {
                                 projectDir.getPresentableUrl()));
             }
         } catch (Throwable error) {
-            ourLogger.error(error);
+            ourLogger.warn(error);
             vcsNotifier.notifyError(
                     null,
                     TfPluginBundle.message(

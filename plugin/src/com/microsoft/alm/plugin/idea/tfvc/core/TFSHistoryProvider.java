@@ -20,6 +20,7 @@
 package com.microsoft.alm.plugin.idea.tfvc.core;
 
 import com.intellij.openapi.actionSystem.AnAction;
+import com.intellij.openapi.diagnostic.ControlFlowException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vcs.FilePath;
 import com.intellij.openapi.vcs.VcsConfiguration;
@@ -87,7 +88,11 @@ public class TFSHistoryProvider implements VcsHistoryProvider {
 
             return createSession(revisions.get(0).getRevisionNumber(), revisions, !filePath.isDirectory());
         } catch (Exception e) {
-            throw new VcsException(e);
+            if (e instanceof ControlFlowException) {
+                throw e;
+            }
+
+            throw TFSVcs.convertToVcsException(e);
         }
     }
 
@@ -116,8 +121,12 @@ public class TFSHistoryProvider implements VcsHistoryProvider {
     }
 
     public void reportAppendableHistory(final FilePath path, final VcsAppendableHistorySessionPartner partner) throws VcsException {
+        // The history tab always needs a session, even if the file has no history yet or if the history can't be loaded
+        partner.reportCreatedEmptySession(createSession(VcsRevisionNumber.NULL, new ArrayList<>(), !path.isDirectory()));
         final VcsHistorySession session = createSessionFor(path);
-        partner.reportCreatedEmptySession((VcsAbstractHistorySession) session);
+        if (session != null) {
+            partner.reportCreatedEmptySession((VcsAbstractHistorySession) session);
+        }
     }
 
     public static List<TfsFileRevision> getRevisions(final Project project,

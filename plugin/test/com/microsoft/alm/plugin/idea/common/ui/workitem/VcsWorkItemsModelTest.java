@@ -8,6 +8,7 @@ import com.intellij.openapi.project.Project;
 import com.microsoft.alm.core.webapi.model.TeamProjectReference;
 import com.microsoft.alm.plugin.context.RepositoryContext;
 import com.microsoft.alm.plugin.context.ServerContext;
+import com.microsoft.alm.plugin.context.ServerContextManager;
 import com.microsoft.alm.plugin.idea.IdeaAbstractTest;
 import com.microsoft.alm.plugin.idea.common.utils.VcsHelper;
 import com.microsoft.alm.plugin.idea.git.ui.branch.CreateBranchController;
@@ -33,6 +34,8 @@ import java.util.UUID;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -53,9 +56,14 @@ public class VcsWorkItemsModelTest extends IdeaAbstractTest {
 
     @Mock
     private MockedStatic<VcsHelper> vcsHelper;
+    @Mock
+    private MockedStatic<ServerContextManager> serverContextManagerStatic;
 
     @Before
     public void setUp() {
+        ServerContextManager serverContextManager = mock(ServerContextManager.class);
+        serverContextManagerStatic.when(ServerContextManager::getInstance).thenReturn(serverContextManager);
+        lenient().when(serverContextManager.get(anyString())).thenReturn(mock(ServerContext.class));
         vcsHelper.when(() -> VcsHelper.getRepositoryContext(any(Project.class))).thenReturn(
                 RepositoryContext.createGitContext("/root/one", "repo1", "branch1", URI.create("http://repoUrl1")));
 

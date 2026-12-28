@@ -31,9 +31,7 @@ import org.jetbrains.annotations.NotNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.UnsupportedEncodingException;
 import java.net.URI;
-import java.net.URLEncoder;
 import java.util.Objects;
 
 public class OpenFileInBrowserAction extends DumbAwareAction {
@@ -174,26 +172,10 @@ public class OpenFileInBrowserAction extends DumbAwareAction {
             }
         }
 
-        final URI urlToBrowseTo = UrlHelper.getFileURI(gitRemote.getFirstUrl(), encodeVirtualFilePath(relativePath), gitRemoteBranchName);
+        // ensures we are dealing with '/' separators (they should be used already)
+        final String encodedPath = UrlHelper.encode(FileUtil.toSystemIndependentName(relativePath));
+        final URI urlToBrowseTo = UrlHelper.getFileURI(gitRemote.getFirstUrl(), encodedPath, UrlHelper.encode(gitRemoteBranchName));
         logger.info("Browsing to url " + urlToBrowseTo.getPath());
         BrowserUtil.browse(urlToBrowseTo);
     }
-
-    /**
-     * Returns a UTF-8 encoded version of the specified virtual file path.
-     */
-    private String encodeVirtualFilePath(final String virtualFilePath) {
-        final String UTF_8 = "UTF-8";
-
-        // ensures we are dealing with '/' separators (they should be used already)
-        final String path = FileUtil.toSystemIndependentName(virtualFilePath);
-        try {
-            return URLEncoder.encode(path, UTF_8);
-        } catch (UnsupportedEncodingException e) {
-            // eat it; UTF-8 is a required charset and is always present
-            logger.warn(virtualFilePath, e);
-        }
-        return path;
-    }
-
 }

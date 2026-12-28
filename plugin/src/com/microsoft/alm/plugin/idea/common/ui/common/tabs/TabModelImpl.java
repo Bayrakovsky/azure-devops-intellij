@@ -10,6 +10,7 @@ import com.microsoft.alm.plugin.idea.common.services.PropertyServiceImpl;
 import com.microsoft.alm.plugin.idea.common.ui.common.AbstractModel;
 import com.microsoft.alm.plugin.idea.common.ui.common.FilteredModel;
 import com.microsoft.alm.plugin.idea.common.ui.common.VcsTabStatus;
+import com.microsoft.alm.plugin.idea.common.utils.IdeaHelper;
 import com.microsoft.alm.plugin.idea.common.utils.VcsHelper;
 import com.microsoft.alm.plugin.idea.git.ui.vcsimport.ImportController;
 import com.microsoft.alm.plugin.operations.Operation;
@@ -69,7 +70,11 @@ public abstract class TabModelImpl<T extends FilteredModel> extends AbstractMode
     }
 
     public boolean isTeamServicesRepository() {
-        repositoryContext = VcsHelper.getRepositoryContext(project);
+        return setRepositoryContext(VcsHelper.getRepositoryContext(project));
+    }
+
+    private boolean setRepositoryContext(final RepositoryContext context) {
+        repositoryContext = context;
         if (repositoryContext == null) {
             setTabStatus(VcsTabStatus.NOT_TF_GIT_REPO);
             logger.debug("isTeamServicesRepository: Failed to get repo for current project");
@@ -84,11 +89,17 @@ public abstract class TabModelImpl<T extends FilteredModel> extends AbstractMode
     }
 
     public void loadData(final boolean promptForCreds) {
-        if (isTeamServicesRepository()) {
-            logger.info("Loading data for tab. Prompting " + promptForCreds);
-            getOperationInputs().setPromptForCreds(promptForCreds);
-            dataProvider.loadData(repositoryContext, getOperationInputs());
-        }
+        // Finding the TFVC workspace may take a while, so it must not be done on the UI thread
+        IdeaHelper.executeOnPooledThread(() -> {
+            final RepositoryContext context = VcsHelper.getRepositoryContext(project);
+            IdeaHelper.runOnUIThread(() -> {
+                if (!project.isDisposed() && setRepositoryContext(context)) {
+                    logger.info("Loading data for tab. Prompting " + promptForCreds);
+                    getOperationInputs().setPromptForCreds(promptForCreds);
+                    dataProvider.loadData(repositoryContext, getOperationInputs());
+                }
+            });
+        });
     }
 
     public void importIntoTeamServicesGit() {

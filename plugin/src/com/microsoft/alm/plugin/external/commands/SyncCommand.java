@@ -15,6 +15,8 @@ import org.slf4j.LoggerFactory;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * This command gets either the latest version or a specified version of one or more files or folders
@@ -29,10 +31,14 @@ public class SyncCommand extends Command<SyncResults> {
     private static final String UP_TO_DATE_MSG = "All files up to date.";
     private static final String WARNING_PREFIX = "Warning";
     private static final String CONFLICT_MESSAGE = "you have a conflicting";
+    // The local file is not under version control or not checked out
+    private static final String WRITABLE_CONFLICT_MESSAGE = "because it is writable";
     private static final String SUMMARY_PREFIX = "---- Summary:";
     private static final String NEW_FILE_PREFIX = "Getting ";
     private static final String UPDATED_FILE_PREFIX = "Replacing ";
     private static final String DELETED_FILE_PREFIX = "Deleting ";
+    // Automatically resolved conflict: edit: /path/file.txt as Auto Merge
+    private static final Pattern MERGED_FILE_PATTERN = Pattern.compile("Automatically resolved conflict: [^:]*: (.+) as [^/\\\\]+");
 
     private final List<String> updatePaths;
     private final boolean recursive;
@@ -105,6 +111,7 @@ public class SyncCommand extends Command<SyncResults> {
         final List<String> updatedFiles = new ArrayList<String>();
         final List<String> newFiles = new ArrayList<String>();
         final List<String> deletedFiles = new ArrayList<String>();
+        final List<String> mergedFiles = new ArrayList<String>();
         final List<SyncException> exceptions = new ArrayList<SyncException>();
 
         if (StringUtils.contains(stdout, UP_TO_DATE_MSG)) {
@@ -112,17 +119,20 @@ public class SyncCommand extends Command<SyncResults> {
         }
 
         // make note that conflicts exist but to get conflicts use resolve command
-        final boolean conflictsExist = StringUtils.contains(stderr, CONFLICT_MESSAGE);
+        final boolean conflictsExist = isConflict(stderr);
 
         // parse the exception to get individual exceptions instead of 1 large one
-        exceptions.addAll(parseException(stderr));
+        exceptions.addAll(parseException(stderr, StringUtils.contains(stdout, SUMMARY_PREFIX)));
 
         // parse output for file changes
         final String[] lines = getLines(stdout);
         String path = StringUtils.EMPTY;
         for (final String line : lines) {
             if (StringUtils.isNotEmpty(line) || StringUtils.startsWith(line, SUMMARY_PREFIX)) {
-                if (isFilePath(line)) {
+                final Matcher mergedFile = MERGED_FILE_PATTERN.matcher(line);
+                if (mergedFile.matches()) {
+                    mergedFiles.add(getFullPath(mergedFile.group(1), StringUtils.EMPTY));
+                } else if (isFolderLine(line)) {
                     path = getFilePath(line, StringUtils.EMPTY, StringUtils.EMPTY);
                 } else if (StringUtils.startsWith(line, NEW_FILE_PREFIX)) {
                     newFiles.add((new File(path, line.replaceFirst(NEW_FILE_PREFIX, StringUtils.EMPTY)).getPath()));
@@ -137,31 +147,30 @@ public class SyncCommand extends Command<SyncResults> {
             }
         }
 
-        return new SyncResults(conflictsExist, updatedFiles, newFiles, deletedFiles, exceptions);
+        return new SyncResults(conflictsExist, updatedFiles, newFiles, deletedFiles, mergedFiles, exceptions);
     }
 
     /**
-     * An error will be in the following form where there are duplicates for each error. The duplicates only differ
-     * by the fact that the first reference of the error refers to only the file name and the second reference refers
-     * to the entire path of the file. All the file name errors are the first listed followed by all the path errors.
-     * Only make exceptions out of the path errors and ignore the file name errors so we see no duplicates. Example
-     * of an error message will look like this:
+     * If the command has printed a summary (it does so only after 10 operations or more), an error will be in the
+     * following form where there are duplicates for each error. The duplicates only differ by the fact that the first
+     * reference of the error refers to only the file name and the second reference refers to the entire path of the file.
+     * All the file name errors are the first listed followed by all the path errors. Only make exceptions out of the path
+     * errors and ignore the file name errors so we see no duplicates. Example of an error message will look like this:
      * <p/>
      * Warning - Unable to refresh testHereRename.txt because you have a pending edit.
      * Conflict TestAdd.txt - Unable to perform the get operation because you have a conflicting edit
      * Warning - Unable to refresh /Users/user/tfvc-tfs/tfsTest_01/addFold/testHereRename.txt because you have a pending edit.
      * Conflict /Users/user/tfvc-tfs/tfsTest_01/TestAdd.txt - Unable to perform the get operation because you have a conflicting edit
      *
-     * @param stderr
-     * @return
+     * Without a summary every error is printed once.
      */
-    private List<SyncException> parseException(final String stderr) {
+    private List<SyncException> parseException(final String stderr, final boolean hasSummary) {
         final List<SyncException> exceptions = new ArrayList<SyncException>();
 
         final String[] exceptionLines = getLines(stderr);
-        for (int i = exceptionLines.length / 2; i < exceptionLines.length; i++) {
+        for (int i = hasSummary ? exceptionLines.length / 2 : 0; i < exceptionLines.length; i++) {
             // skip empty lines and don't treat conflicts as exceptions
-            if (StringUtils.isNotEmpty(exceptionLines[i]) && !StringUtils.contains(exceptionLines[i], CONFLICT_MESSAGE)) {
+            if (StringUtils.isNotEmpty(exceptionLines[i]) && !isConflict(exceptionLines[i])) {
                 //TODO: what if warning is that file was skipped (but only shows up when force was used)
                 final SyncException exception = new SyncException(exceptionLines[i],
                         StringUtils.startsWith(exceptionLines[i], WARNING_PREFIX));
@@ -169,6 +178,10 @@ public class SyncCommand extends Command<SyncResults> {
             }
         }
         return exceptions;
+    }
+
+    private static boolean isConflict(final String message) {
+        return StringUtils.contains(message, CONFLICT_MESSAGE) || StringUtils.contains(message, WRITABLE_CONFLICT_MESSAGE);
     }
 
     /**

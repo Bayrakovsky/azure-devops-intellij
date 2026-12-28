@@ -3,12 +3,12 @@
 
 package com.microsoft.alm.plugin.external.visualstudio;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Couple;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.util.text.StringUtil;
-import com.intellij.util.system.CpuArch;
 import com.microsoft.alm.plugin.external.exceptions.VisualStudioClientVersionException;
 import com.microsoft.alm.plugin.external.models.ToolVersion;
 import com.microsoft.alm.plugin.services.PropertyService;
@@ -23,6 +23,7 @@ import java.io.InputStreamReader;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletionStage;
 
@@ -30,9 +31,11 @@ public class VisualStudioTfvcClient {
 
     private static final Logger ourLogger = Logger.getInstance(VisualStudioTfvcClient.class);
 
-    private static final String[] SUPPORTED_VS_VERSIONS = new String[] { "2019", "2017" };
+    // Folders of the versions, the newest first: "18" is Visual Studio 2026.
+    private static final String[] SUPPORTED_VS_VERSIONS = new String[] { "18", "2022", "2019", "2017" };
     private static final String[] SUPPORTED_VS_EDITIONS = new String[] { "Enterprise", "Professional", "Community" };
-    private static final String TF_EXE_PATH_RELATIVE_TO_EDITION_ROOT =
+    @VisibleForTesting
+    static final String TF_EXE_PATH_RELATIVE_TO_EDITION_ROOT =
             "Common7\\IDE\\CommonExtensions\\Microsoft\\TeamFoundation\\Team Explorer\\TF.exe";
 
     private static final ToolVersion MINIMAL_SUPPORTED_VERSION = new ToolVersion(15, 0, 0, "");
@@ -56,17 +59,29 @@ public class VisualStudioTfvcClient {
     @Nullable
     public static Path detectClientPath() {
         if (!SystemInfo.isWindows) return null;
-        String programFilesPath = CpuArch.CURRENT.width == 32 ? System.getenv("ProgramFiles") : System.getenv("ProgramFiles(x86)");
-        if (StringUtils.isEmpty(programFilesPath))
-            programFilesPath = "C:\\Program Files (x86)";
-        Path visualStudioPath = Paths.get(programFilesPath, "Microsoft Visual Studio");
+
+        // Visual Studio is a 64-bit program since the version 2022
+        return detectClientPath(Arrays.asList(
+                getProgramFilesPath("ProgramFiles", "C:\\Program Files"),
+                getProgramFilesPath("ProgramFiles(x86)", "C:\\Program Files (x86)")));
+    }
+
+    private static Path getProgramFilesPath(String variable, String defaultPath) {
+        return Paths.get(StringUtils.defaultIfEmpty(System.getenv(variable), defaultPath));
+    }
+
+    @Nullable
+    @VisibleForTesting
+    static Path detectClientPath(@NotNull List<Path> programFilesPaths) {
         for (String vsVersion : SUPPORTED_VS_VERSIONS) {
-            Path versionPath = visualStudioPath.resolve(vsVersion);
-            if (!versionPath.toFile().isDirectory()) continue;
-            for (String vsEdition : SUPPORTED_VS_EDITIONS) {
-                Path editionPath = versionPath.resolve(vsEdition);
-                Path tfExePath = editionPath.resolve(TF_EXE_PATH_RELATIVE_TO_EDITION_ROOT);
-                if (tfExePath.toFile().isFile()) return tfExePath;
+            for (Path programFilesPath : programFilesPaths) {
+                Path versionPath = programFilesPath.resolve("Microsoft Visual Studio").resolve(vsVersion);
+                if (!versionPath.toFile().isDirectory()) continue;
+                for (String vsEdition : SUPPORTED_VS_EDITIONS) {
+                    Path editionPath = versionPath.resolve(vsEdition);
+                    Path tfExePath = editionPath.resolve(TF_EXE_PATH_RELATIVE_TO_EDITION_ROOT);
+                    if (tfExePath.toFile().isFile()) return tfExePath;
+                }
             }
         }
 

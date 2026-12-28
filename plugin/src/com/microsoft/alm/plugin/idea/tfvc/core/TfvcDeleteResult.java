@@ -75,7 +75,7 @@ public class TfvcDeleteResult {
                     .map(TfsFileUtil::getPathItem)
                     .collect(Collectors.toList());
             throw new IOException(
-                    "TFVC client wasn't able to not delete the following files:\n"
+                    "TFVC client wasn't able to delete the following files:\n"
                             + String.join("\n", fileNames));
         }
     }

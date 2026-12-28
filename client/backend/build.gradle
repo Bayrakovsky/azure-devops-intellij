@@ -10,6 +10,7 @@ dependencies {
     implementation project("tfs-sdk")
     implementation "com.jetbrains.rd:rd-framework:$rdGenVersion"
 
+    testImplementation project(':client:connector')
     testImplementation 'junit:junit:4.13.2'
 }
 
@@ -46,7 +47,12 @@ task docs(type: Copy, dependsOn: ["tfs-sdk:downloadArchive", "tfs-sdk:verifyArch
     into docs
 }
 
-test.onlyIf { "true".equalsIgnoreCase(System.getenv("MSVSTS_INTELLIJ_RUN_L2_TESTS")) }
+test {
+    if (!"true".equalsIgnoreCase(System.getenv("MSVSTS_INTELLIJ_RUN_L2_TESTS"))) {
+        // These tests need a real server, see IntegrationTestUtils.
+        exclude "**/*WorkspaceClientTests*"
+    }
+}
 
 distributions {
     main {

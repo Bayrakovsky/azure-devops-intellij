@@ -18,6 +18,8 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class UrlHelper {
     private static final Logger logger = LoggerFactory.getLogger(UrlHelper.class);
@@ -56,6 +58,14 @@ public class UrlHelper {
     private static final String HTTP_PROTOCOL = "http";
     private static final String HTTPS_PROTOCOL = "https";
     private static final String DEFAULT_TEAM_SERVICES_LINK = "https://www.visualstudio.com/team-services/";
+
+    /**
+     * SSH addresses of Azure DevOps Services: git@ssh.dev.azure.com:v3/{organization}/{project}/{repository}
+     * and {organization}@vs-ssh.visualstudio.com:v3/{organization}/{project}/{repository}
+     */
+    private static final Pattern SSH_V3_URL_PATTERN = Pattern.compile(
+            "(?:ssh://)?(?:[^@/]+@)?(ssh\\.dev\\.azure\\.com|vs-ssh\\.visualstudio\\.com)(?::\\d+)?[:/]v3/([^/]+)/([^/]+)/([^/]+)/?",
+            Pattern.CASE_INSENSITIVE);
 
     public static URI createUri(final String url) {
         return URI.create(getCmdLineFriendlyUrl(url));
@@ -223,6 +233,10 @@ public class UrlHelper {
     }
 
     public static boolean isSshGitRemoteUrl(final String gitRemoteUrl) {
+        if (getHttpsUrlFromSshV3Url(gitRemoteUrl) != null) {
+            return true;
+        }
+
         if (isGitRemoteUrl(gitRemoteUrl)) {
             if (StringUtils.startsWithIgnoreCase(gitRemoteUrl, "https://") ||
                     StringUtils.startsWithIgnoreCase(gitRemoteUrl, "http://")) {
@@ -259,7 +273,33 @@ public class UrlHelper {
         }
     }
 
+    @Nullable
+    private static String getHttpsUrlFromSshV3Url(@Nullable final String gitRemoteUrl) {
+        final Matcher matcher = SSH_V3_URL_PATTERN.matcher(StringUtils.defaultString(gitRemoteUrl));
+        if (!matcher.matches()) {
+            return null;
+        }
+
+        final String organization = matcher.group(2);
+        final String server = StringUtils.endsWithIgnoreCase(matcher.group(1), HOST_VSO)
+                ? organization + "." + HOST_VSO
+                : "dev." + HOST_AZURE + URL_SEPARATOR + organization;
+        return getCmdLineFriendlyUrl("https://" + combine(server, matcher.group(3), URL_GIT_PATH_SEGMENT, matcher.group(4)));
+    }
+
+    /**
+     * @return the address of a repository for the browser and the REST API. It's different only if the remote uses SSH.
+     */
+    public static String getWebGitUrl(final String gitRemoteUrl) {
+        final String webUrl = getHttpsGitUrlFromSshUrl(gitRemoteUrl);
+        return webUrl != null ? webUrl : gitRemoteUrl;
+    }
+
     public static String getHttpsGitUrlFromSshUrl(final String sshGitRemoteUrl) {
+        final String httpsUrlFromV3 = getHttpsUrlFromSshV3Url(sshGitRemoteUrl);
+        if (httpsUrlFromV3 != null) {
+            return httpsUrlFromV3;
+        }
 
         if (isSshGitRemoteUrl(sshGitRemoteUrl)) {
             final URI sshUrl;
@@ -350,13 +390,13 @@ public class UrlHelper {
     }
 
     public static URI getFileURI(final String remoteUrl, final String filePath, final String gitRemoteBranchName) {
-        String uri = getHttpsGitUrlFromSshUrl(remoteUrl).concat(URL_PATH_SEGMENT).concat(filePath);
-
-        if (uri == null) {
+        final String repositoryUrl = getHttpsGitUrlFromSshUrl(remoteUrl);
+        if (repositoryUrl == null) {
             //could not determine uri so open default link
             return UrlHelper.createUri(DEFAULT_TEAM_SERVICES_LINK);
         }
 
+        String uri = repositoryUrl.concat(URL_PATH_SEGMENT).concat(filePath);
         if (StringUtils.isNotEmpty(gitRemoteBranchName)) {
             uri = uri.concat(URL_GIT_VERSION_SEGMENT).concat(gitRemoteBranchName);
         }
@@ -384,9 +424,12 @@ public class UrlHelper {
         return false;
     }
 
+    /**
+     * Encodes a value for a query or a fragment. A space becomes %20: a plus means a space only in a query.
+     */
     public static String encode(String urlParameter) {
         try {
-            return URLEncoder.encode(urlParameter, "UTF-8");
+            return URLEncoder.encode(urlParameter, "UTF-8").replace("+", "%20");
         } catch (final UnsupportedEncodingException ex) {
             /*
              * we should never get here (UTF-8 URL encoding is the recommended
@@ -573,7 +616,10 @@ public class UrlHelper {
         }
     }
 
-    private static String getServerAccountKey(final URI uri) {
+    /**
+     * The same for all addresses of the server, or of the organization in case of Azure DevOps Services.
+     */
+    public static String getServerAccountKey(final URI uri) {
         return UrlHelper.isOrganizationURI(uri)
                 ? uri.getAuthority() + '\\' + getAccountFromOrganizationUri(uri)
                 : uri.getAuthority();

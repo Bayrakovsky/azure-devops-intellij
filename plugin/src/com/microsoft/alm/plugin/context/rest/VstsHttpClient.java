@@ -31,11 +31,16 @@ public class VstsHttpClient {
         final WebTarget t = client.target(uri);
         final Invocation.Builder b = t.request();
         final Response r = b.get();
-        if (r.getStatus() == 200) {
-            return r.readEntity(resultClass);
-        } else {
-            logger.warn("sendRequest error: " + r.getStatus() + " : " + r.getStatusInfo().getReasonPhrase());
-            throw new VstsHttpClientException(r.getStatus(), r.getStatusInfo().getReasonPhrase(), null);
+        try {
+            if (r.getStatus() == 200) {
+                return r.readEntity(resultClass);
+            } else {
+                logger.warn("sendRequest error: " + r.getStatus() + " : " + r.getStatusInfo().getReasonPhrase());
+                throw new VstsHttpClientException(r.getStatus(), r.getStatusInfo().getReasonPhrase(), null);
+            }
+        } finally {
+            // otherwise the connection is never returned to the pool
+            r.close();
         }
     }
 

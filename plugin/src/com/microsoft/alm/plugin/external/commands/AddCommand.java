@@ -52,7 +52,7 @@ public class AddCommand extends Command<List<String>> {
         // parse output for directory paths and file names to combine
         String path = StringUtils.EMPTY;
         for (final String line : output) {
-            if (isFilePath(line)) {
+            if (isFolderLine(line)) {
                 path = line;
             } else if (StringUtils.isNotEmpty(line)) {
                 filesAdded.add(getFilePath(path, line, ""));

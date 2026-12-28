@@ -55,6 +55,7 @@ public class PropertyServiceImpl implements PropertyService {
 
     @Override
     public synchronized void removeProperty(final String propertyName) {
+        ensureRestored();
         map.remove(propertyName);
     }
 

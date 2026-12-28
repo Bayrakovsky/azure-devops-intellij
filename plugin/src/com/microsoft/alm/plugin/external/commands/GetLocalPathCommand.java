@@ -41,4 +41,9 @@ public class GetLocalPathCommand extends Command<String> {
         super.throwIfError(stderr);
         return stdout.trim();
     }
+
+    @Override
+    protected boolean isCancellable() {
+        return true;
+    }
 }

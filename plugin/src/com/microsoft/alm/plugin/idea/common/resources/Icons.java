@@ -13,6 +13,7 @@ public class Icons {
         return IconLoader.getIcon(path, Icons.class);
     }
 
+    public static final Icon PLUGIN_LOGO = load("/META-INF/pluginIcon.svg");
     public static final Icon Help = load("/icons/help.png");
     public static final Icon VSLogo = load("/icons/vs-logo.png");
     public static final Icon VSLogoSmall = load("/icons/vs-logo_small.png");

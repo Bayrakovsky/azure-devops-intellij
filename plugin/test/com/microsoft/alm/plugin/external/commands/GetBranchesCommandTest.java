@@ -7,9 +7,21 @@ import com.microsoft.alm.plugin.external.ToolRunner;
 import org.junit.Assert;
 import org.junit.Test;
 
+import java.util.Collections;
 import java.util.List;
 
 public class GetBranchesCommandTest extends AbstractCommandTest {
+    /** Only branches may be offered as targets of a merge. */
+    @Test
+    public void messagesAreNotBranches() {
+        final GetBranchesCommand cmd = new GetBranchesCommand(null, "/work/folder", "$/tp/path/sourcefolder");
+        Assert.assertEquals(Collections.emptyList(),
+                cmd.parseOutput("TF10101: Item $/tp/path/sourcefolder is not used in any branch trees.\n", ""));
+        Assert.assertEquals(Collections.singletonList("$/tp/main"), cmd.parseOutput("$/tp/main\t\n"
+                + ">> \t$/tp/path/sourcefolder\tBranched from version 8 <<\n"
+                + "\t[no permission to read this branch item]\t\n", ""));
+    }
+
 
     @Override
     protected void doAdditionalSetup() {

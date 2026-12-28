@@ -3,9 +3,9 @@
 
 package com.microsoft.alm.plugin.external.commands;
 
+import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
 import com.microsoft.alm.plugin.idea.tfvc.ui.settings.LicenseKind;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 
 public class ToolEulaNotAcceptedException extends RuntimeException {
 
@@ -14,16 +14,8 @@ public class ToolEulaNotAcceptedException extends RuntimeException {
         return myLicenseKind;
     }
 
-    public ToolEulaNotAcceptedException(@NotNull LicenseKind licenseKind, @NotNull Throwable throwable) {
-        this(licenseKind, null, throwable);
-    }
-
-    public ToolEulaNotAcceptedException(@NotNull LicenseKind licenseKind, @NotNull String message) {
-        this(licenseKind, message, null);
-    }
-
-    private ToolEulaNotAcceptedException(@NotNull LicenseKind kind, @Nullable String message, @Nullable Throwable cause) {
-        super(message == null ? "EULA not accepted" : message, cause);
-        myLicenseKind = kind;
+    public ToolEulaNotAcceptedException(@NotNull LicenseKind licenseKind) {
+        super(TfPluginBundle.message(TfPluginBundle.KEY_TFVC_EULA_ACCEPTANCE_IS_REQUIRED));
+        myLicenseKind = licenseKind;
     }
 }

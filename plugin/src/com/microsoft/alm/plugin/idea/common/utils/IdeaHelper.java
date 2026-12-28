@@ -19,6 +19,7 @@ import com.intellij.openapi.wm.IdeFocusManager;
 import com.intellij.openapi.wm.IdeFrame;
 import com.microsoft.alm.plugin.external.tools.TfTool;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
+import com.microsoft.alm.plugin.idea.common.services.LocalizationServiceImpl;
 import com.microsoft.alm.plugin.idea.tfvc.core.TFSVcs;
 import com.microsoft.alm.plugin.services.PluginServiceProvider;
 import com.microsoft.alm.plugin.services.PropertyService;
@@ -189,7 +190,7 @@ public class IdeaHelper {
      */
     public static void showErrorDialog(@NotNull final Project project, final Throwable throwable) {
         if (throwable != null && StringUtils.isNotEmpty(throwable.getMessage())) {
-            showErrorDialog(project, throwable.getMessage());
+            showErrorDialog(project, LocalizationServiceImpl.getInstance().getExceptionMessage(throwable));
         } else {
             showErrorDialog(project, TfPluginBundle.message(TfPluginBundle.KEY_MESSAGE_TEAM_SERVICES_UNEXPECTED_ERROR));
         }
@@ -277,11 +278,17 @@ public class IdeaHelper {
     }
 
     /**
-     * Runs a task async in IntelliJ (shows no status so not for user actions that need to show progress)
+     * Runs a task async in IntelliJ (shows no status so not for user actions that need to show progress).
+     * In unit tests the task runs at once, like in {@link #runOnUIThread(Runnable)}.
      *
      * @param runnable
      */
     public static void executeOnPooledThread(final Runnable runnable) {
-        ApplicationManager.getApplication().executeOnPooledThread(runnable);
+        final Application application = ApplicationManager.getApplication();
+        if (application.isUnitTestMode()) {
+            runnable.run();
+        } else {
+            application.executeOnPooledThread(runnable);
+        }
     }
 }

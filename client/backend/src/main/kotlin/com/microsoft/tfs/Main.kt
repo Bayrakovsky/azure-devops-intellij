@@ -108,7 +108,17 @@ private fun initializeCollection(lifetime: Lifetime, definition: TfsCollectionDe
     logger.info { "Initializing collection for ${definition.serverUri}" }
 
     val credentials = definition.credentials.run { UsernamePasswordCredentials(login, password.contents) }
-    val client = TfsClient(lifetime, definition.serverUri, credentials)
+
+    // The client connects to the server when it is created, and this fails if the server is unavailable. Create it on
+    // the first request: the request returns the error, and the next one tries to connect again.
+    val client by lazy {
+        TfsClient(lifetime, definition.serverUri, credentials).also { client ->
+            client.workspaces.advise(lifetime) { workspaces ->
+                val paths = workspaces.flatMap { it.mappedPaths.map(::TfsLocalPath) }
+                collection.mappedPaths.set(paths)
+            }
+        }
+    }
 
     collection.getPendingChanges.set { paths ->
         logger.info { "Calculating pending changes for ${paths.size} paths" }
@@ -169,14 +179,11 @@ private fun initializeCollection(lifetime: Lifetime, definition: TfsCollectionDe
         client.checkoutFilesForEdit(parameters.filePaths, parameters.recursive)
     }
 
-    collection.renameFile.set { (oldPath, newPath) ->
-        logger.info { "Performing Rename operation on \"${oldPath.path}\" to \"${newPath.path}\"" }
-        client.renameFile(oldPath, newPath)
-    }
-
-    client.workspaces.advise(lifetime) { workspaces ->
-        val paths = workspaces.flatMap { it.mappedPaths.map(::TfsLocalPath) }
-        collection.mappedPaths.set(paths)
+    collection.renameFiles.set { items ->
+        logger.info {
+            "Performing Rename operation on " + items.joinToString { "\"${it.oldPath.path}\" to \"${it.newPath.path}\"" }
+        }
+        client.renameFiles(items)
     }
 
     collection.isReady.set(true)

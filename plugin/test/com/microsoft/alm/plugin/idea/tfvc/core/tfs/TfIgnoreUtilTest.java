@@ -9,7 +9,9 @@ import org.junit.Test;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 
 import static com.microsoft.alm.plugin.idea.tfvc.FileSystemTestUtil.createTempFileSystem;
 import static org.junit.Assert.assertEquals;
@@ -27,6 +29,20 @@ public class TfIgnoreUtilTest {
 
         File expectedTfIgnore = projectRoot.resolve(".tfignore").toFile();
         assertEquals(expectedTfIgnore, tfIgnore);
+    }
+
+    @Test
+    public void cloakedMappingIsNotARoot() throws IOException {
+        Path root = createTempFileSystem("root/project/src/test.txt");
+        Path projectRoot = root.resolve("root/project");
+        Path textFile = projectRoot.resolve("src/test.txt");
+        List<Workspace.Mapping> mappings = Arrays.asList(
+                new Workspace.Mapping("$/project/archive", "", true),
+                new Workspace.Mapping("$/project", projectRoot.toString(), false));
+
+        File tfIgnore = TfIgnoreUtil.findNearestOrRootTfIgnore(mappings, textFile.toFile());
+
+        assertEquals(projectRoot.resolve(".tfignore").toFile(), tfIgnore);
     }
 
     @Test

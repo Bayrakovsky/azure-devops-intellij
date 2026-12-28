@@ -85,8 +85,7 @@ public class AuthHelper {
             t = te;
         } finally {
             if (t != null) {
-                logger.error("getAuthenticationInfoSynchronously: failed to get authentication info from user");
-                logger.warn("getAuthenticationInfoSynchronously", t);
+                logger.warn("getAuthenticationInfoSynchronously: failed to get authentication info from user", t);
             }
         }
         return null;

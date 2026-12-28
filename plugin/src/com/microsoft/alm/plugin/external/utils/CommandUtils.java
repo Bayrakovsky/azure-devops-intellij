@@ -3,10 +3,13 @@
 
 package com.microsoft.alm.plugin.external.utils;
 
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Pair;
+import com.intellij.openapi.util.SystemInfo;
+import com.intellij.openapi.util.io.FileUtil;
 import com.microsoft.alm.common.utils.ArgumentHelper;
 import com.microsoft.alm.common.utils.SystemHelper;
-import com.microsoft.alm.helpers.Path;
 import com.microsoft.alm.plugin.authentication.AuthenticationInfo;
 import com.microsoft.alm.plugin.context.ServerContext;
 import com.microsoft.alm.plugin.external.commands.AddCommand;
@@ -21,6 +24,7 @@ import com.microsoft.alm.plugin.external.commands.FindConflictsCommand;
 import com.microsoft.alm.plugin.external.commands.FindWorkspaceCommand;
 import com.microsoft.alm.plugin.external.commands.GetAllWorkspacesCommand;
 import com.microsoft.alm.plugin.external.commands.GetBaseVersionCommand;
+import com.microsoft.alm.plugin.external.commands.GetBranchPointCommand;
 import com.microsoft.alm.plugin.external.commands.GetBranchesCommand;
 import com.microsoft.alm.plugin.external.commands.GetDetailedWorkspaceCommand;
 import com.microsoft.alm.plugin.external.commands.GetLabelsCommand;
@@ -59,6 +63,7 @@ import com.microsoft.alm.plugin.idea.tfvc.core.TfvcDeleteResult;
 import com.microsoft.alm.plugin.idea.tfvc.core.TfvcWorkspaceLocator;
 import com.microsoft.tfs.model.connector.TfsDetailedWorkspaceInfo;
 import com.microsoft.tfs.model.connector.TfvcCheckoutResult;
+import com.microsoft.tfs.model.connector.TfvcRenameResult;
 import org.apache.commons.lang.StringUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -67,8 +72,13 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
+import java.util.stream.Collectors;
 
 /**
  * Helper for running commands
@@ -188,11 +198,6 @@ public class CommandUtils {
         command.runSynchronously();
     }
 
-    public static String getLocalPathSynchronously(final ServerContext context, final String serverPath, final String workspace) {
-        final Command<String> getLocalPathCommand = new GetLocalPathCommand(context, serverPath, workspace);
-        return getLocalPathCommand.runSynchronously();
-    }
-
     public static String tryGetLocalPath(final ServerContext context, final String serverPath, final String workspace) {
         final Command<String> getLocalPathCommand = new GetLocalPathCommand(context, serverPath, workspace);
         try {
@@ -201,6 +206,8 @@ public class CommandUtils {
                 return null;
             }
             return result;
+        } catch (ProcessCanceledException e) {
+            throw e;
         } catch (Throwable t) {
             logger.warn("Failed to find local path for server path " + serverPath, t);
             return null;
@@ -288,17 +295,6 @@ public class CommandUtils {
     }
 
     /**
-     * This method forces the Get of a file from the server
-     *
-     * @param context
-     * @param filePath
-     */
-    public static void forceGetFile(final ServerContext context, final String filePath) {
-        final SyncCommand command = new SyncCommand(context, Collections.singletonList(filePath), false, false, true);
-        command.runSynchronously();
-    }
-
-    /**
      * This method undoes the list of local files passed in.
      * This is a synchronous call so it should only be called on a background thread.
      */
@@ -339,9 +335,8 @@ public class CommandUtils {
      * @param oldName
      * @param newName
      */
-    public static void renameFile(final ServerContext context, final String oldName, final String newName) {
-        final Command<String> command = new RenameCommand(context, oldName, newName);
-        command.runSynchronously();
+    public static TfvcRenameResult renameFile(final ServerContext context, final String oldName, final String newName) {
+        return new RenameCommand(context, oldName, newName).runSynchronously();
     }
 
     /**
@@ -358,12 +353,31 @@ public class CommandUtils {
     }
 
     public static List<Conflict> resolveConflictsByConflict(final ServerContext context, final List<Conflict> conflicts, final ResolveConflictsCommand.AutoResolveType type) {
-        final List<String> conflictFiles = new ArrayList<String>();
+        final Map<ResolveConflictsCommand.AutoResolveType, List<String>> conflictFiles =
+                new EnumMap<ResolveConflictsCommand.AutoResolveType, List<String>>(ResolveConflictsCommand.AutoResolveType.class);
         for (final Conflict conflict : conflicts) {
-            conflictFiles.add(conflict.getLocalPath());
+            conflictFiles.computeIfAbsent(getResolveType(conflict, type), key -> new ArrayList<String>()).add(conflict.getLocalPath());
         }
 
-        return resolveConflictsByPath(context, conflictFiles, type);
+        final List<Conflict> resolved = new ArrayList<Conflict>();
+        conflictFiles.forEach((resolveType, files) -> resolved.addAll(resolveConflictsByPath(context, files, resolveType)));
+        return resolved;
+    }
+
+    /**
+     * The local file of a {@link Conflict.ConflictType#WRITABLE} conflict has no pending change, so there are no two
+     * versions to choose from: the client refuses the usual answers and expects others.
+     */
+    private static ResolveConflictsCommand.AutoResolveType getResolveType(final Conflict conflict, final ResolveConflictsCommand.AutoResolveType type) {
+        if (conflict.getType() == Conflict.ConflictType.WRITABLE) {
+            if (type == ResolveConflictsCommand.AutoResolveType.TakeTheirs) {
+                return ResolveConflictsCommand.AutoResolveType.OverwriteLocal;
+            } else if (type == ResolveConflictsCommand.AutoResolveType.KeepYours) {
+                return ResolveConflictsCommand.AutoResolveType.DeleteConflict;
+            }
+        }
+
+        return type;
     }
 
     /**
@@ -378,42 +392,115 @@ public class CommandUtils {
         final ConflictResults conflictResults = conflictsCommand.runSynchronously();
         final List<Conflict> conflicts = new ArrayList<Conflict>(conflictResults.getConflicts().size());
 
+        final Map<String, ItemInfo> items = findItems(context, root, conflictResults.getConflicts().stream()
+                .filter(conflict -> mayBeMergeConflict(conflict, mergeResults))
+                .map(Conflict::getLocalPath)
+                .collect(Collectors.toList()));
+
         for (final Conflict conflict : conflictResults.getConflicts()) {
-            Conflict newConflict = null;
-            if (conflict.getType() == Conflict.ConflictType.CONTENT ||
-                    conflict.getType() == Conflict.ConflictType.DELETE ||
-                    conflict.getType() == Conflict.ConflictType.DELETE_TARGET) {
-                newConflict = conflict;
-            } else if (conflict.getType() == Conflict.ConflictType.RENAME ||
-                    conflict.getType() == Conflict.ConflictType.NAME_AND_CONTENT) {
-                // For renames we have to find the old name and the new name which creates a different type of conflict instance
-                newConflict = findLocalRename(context, conflict.getLocalPath(), root, Conflict.ConflictType.RENAME);
-                if (newConflict == null) {
-                    // For the rare case where there is a rename done on both sides of a merge we can end up here
-                    // So, try to find the merge conflict
-                    newConflict = findMergeConflict(context, conflict, mergeResults, root);
+            Conflict details = conflict;
+            try {
+                if (mayBeMergeConflict(conflict, mergeResults)) {
+                    final ItemInfo item = items.get(FileUtil.toSystemIndependentName(conflict.getLocalPath()));
+                    details = findConflictDetails(context, conflict, item, mergeResults, root);
                 }
-            } else if (conflict.getType() == Conflict.ConflictType.MERGE) {
-                // For merge conflicts we have to find get the "from" path and the to "path" similar to renames using the MergeResult
-                newConflict = findMergeConflict(context, conflict, mergeResults, root);
-            } else {
-                logger.warn("Unable to determine conflict type from: " + conflict.getType());
+            } catch (final ProcessCanceledException e) {
+                throw e;
+            } catch (final RuntimeException e) {
+                logger.warn("Unable to load the details of the conflict: " + conflict.getLocalPath(), e);
             }
 
-            if (newConflict != null) {
-                conflicts.add(newConflict);
-            } else {
-                logger.warn("Unable to convert Merge conflict in getConflicts");
-            }
-
+            // Without the details the user can still choose one of the sides. The other conflicts must not be lost, either.
+            conflicts.add(details != null ? details : conflict);
         }
 
         return conflicts;
     }
 
-    private static MergeConflict findMergeConflict(final ServerContext context, final Conflict originalConflict, final MergeResults mergeResults, final String workingFolder) {
-        final ItemInfo conflictInfo = getItemInfo(context, workingFolder, originalConflict.getLocalPath());
-        if (mergeResults == null || conflictInfo == null) {
+    /**
+     * Tells whether there are conflicts, without loading their details.
+     */
+    public static boolean hasConflicts(final ServerContext context, final String root) {
+        return !new FindConflictsCommand(context, root).runSynchronously().getConflicts().isEmpty();
+    }
+
+    /**
+     * The description of a conflict does not always tell whether it comes from a merge.
+     */
+    private static boolean mayBeMergeConflict(final Conflict conflict, final MergeResults mergeResults) {
+        switch (conflict.getType()) {
+            case MERGE:
+            case RENAME:
+            case NAME_AND_CONTENT:
+                return true;
+            case CONTENT:
+                return mergeResults != null;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * Returns the items by their local paths. A file that was renamed both in the source and in the target of a merge is
+     * missing, because the path of such a conflict does not exist.
+     */
+    private static Map<String, ItemInfo> findItems(final ServerContext context, final String workingFolder, final List<String> localPaths) {
+        final Map<String, ItemInfo> items = SystemInfo.isFileSystemCaseSensitive
+                ? new HashMap<>()
+                : new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        if (localPaths.isEmpty()) {
+            return items;
+        }
+
+        try {
+            for (final ItemInfo item : new InfoCommand(context, workingFolder, localPaths).runSynchronously()) {
+                if (StringUtils.isNotEmpty(item.getServerItem()) && StringUtils.isNotEmpty(item.getLocalItem())) {
+                    items.put(FileUtil.toSystemIndependentName(item.getLocalItem()), item);
+                }
+            }
+        } catch (final ProcessCanceledException e) {
+            throw e;
+        } catch (final RuntimeException e) {
+            logger.warn("Unable to load the items with conflicts", e);
+        }
+        return items;
+    }
+
+    /**
+     * Finds the other side of the conflict: the source of a merge or the names of a renamed file.
+     *
+     * @param item null if it is not found by the path of the conflict
+     * @return null if it is unknown
+     */
+    private static Conflict findConflictDetails(final ServerContext context, final Conflict conflict, final ItemInfo item,
+                                                final MergeResults mergeResults, final String root) {
+        if (item == null || conflict.getType() == Conflict.ConflictType.MERGE || isMergeUnresolved(
+                ServerStatusType.getServerStatusTypes(StringUtils.defaultString(item.getChange())),
+                item.getLocalVersionAsInt(), item.getServerVersionAsInt())) {
+            return findMergeConflict(context, conflict, item, mergeResults, root);
+        }
+
+        // For renames we have to find the old name and the new name which creates a different type of conflict instance
+        return conflict.getType() == Conflict.ConflictType.CONTENT
+                ? conflict
+                : findLocalRename(context, conflict.getLocalPath(), root, Conflict.ConflictType.RENAME);
+    }
+
+    /**
+     * Tells whether a conflict of a file comes from a merge of another file into it, and not from a new version of the
+     * file itself. A merge that has been finished already adds an edit to the pending changes.
+     */
+    public static boolean isMergeUnresolved(final List<ServerStatusType> changeTypes, final int localVersion, final int serverVersion) {
+        return changeTypes.contains(ServerStatusType.MERGE)
+                && (!changeTypes.contains(ServerStatusType.EDIT) || localVersion >= serverVersion);
+    }
+
+    /**
+     * @param item null if it is not found by the path of the conflict
+     */
+    private static MergeConflict findMergeConflict(final ServerContext context, final Conflict originalConflict, final ItemInfo item,
+                                                   final MergeResults mergeResults, final String workingFolder) {
+        if (mergeResults == null) {
             return null;
         }
 
@@ -422,7 +509,7 @@ public class CommandUtils {
         String localPath = originalConflict.getLocalPath();
 
         // Check for the rename case (signified by the fact that the local path didn't provide legitimate info)
-        if (StringUtils.isEmpty(conflictInfo.getServerItem())) {
+        if (item == null) {
             // To handle the rename in both branches case we have to find the matching mapping in a very complex way
             // We have a local path in the original conflict that doesn't actually exist and no way to construct the correct
             // server path to match. The only way to find the mapping is use the Resolve command to get the local path from
@@ -434,8 +521,7 @@ public class CommandUtils {
                     final Command<ConflictResults> conflictsCommand = new FindConflictsCommand(context, workingFolder, mapping.getToServerItem());
                     final ConflictResults conflictResults = conflictsCommand.runSynchronously();
                     if (conflictResults.getConflicts().size() == 1) {
-                        final Conflict mappingConflict = conflictResults.getConflicts().get(0);
-                        final String mappingLocalPath = Path.combine(workingFolder, mappingConflict.getLocalPath());
+                        final String mappingLocalPath = conflictResults.getConflicts().get(0).getLocalPath();
                         // If the local paths match, then we have the right mapping
                         if (StringUtils.equalsIgnoreCase(mappingLocalPath, originalConflict.getLocalPath())) {
                             // Now that we have the right mapping, let's figure out the right local path
@@ -449,7 +535,7 @@ public class CommandUtils {
             }
         } else {
             // Use the server path to find the matching mapping
-            final String serverPath = conflictInfo.getServerItem();
+            final String serverPath = item.getServerItem();
             for (final MergeMapping mapping : mergeResults.getMappings()) {
                 if (StringUtils.equalsIgnoreCase(mapping.getToServerItem(), serverPath)) {
                     conflictMapping = mapping;
@@ -659,6 +745,29 @@ public class CommandUtils {
                                              final String source, final String destination) {
         final GetBaseVersionCommand getBaseVersionCommand = new GetBaseVersionCommand(context, workingFolder, source, destination);
         return getBaseVersionCommand.runSynchronously();
+    }
+
+    /**
+     * Finds the common version of two branches of a file, which is the base of a merge between them.
+     *
+     * @return the path and the changeset of the base, or null if the branches have nothing in common.
+     */
+    @Nullable
+    public static Pair<String, Integer> getMergeBase(final ServerContext context, final String workingFolder,
+                                                     final String source, final String target) {
+        // Usually it's the last version of the source which is already merged into the target
+        final VersionSpec mergedSource = getBaseVersion(context, workingFolder, source, target);
+        if (mergedSource != null) {
+            return Pair.create(source, SystemHelper.toInt(mergedSource.getValue(), 1));
+        }
+
+        // Or it's a merge in the opposite direction, e.g. when a branch is merged back for the first time
+        final VersionSpec mergedTarget = getBaseVersion(context, workingFolder, target, source);
+        if (mergedTarget != null) {
+            return Pair.create(target, SystemHelper.toInt(mergedTarget.getValue(), 1));
+        }
+
+        return new GetBranchPointCommand(context, workingFolder, source, target).runSynchronously();
     }
 
     /**

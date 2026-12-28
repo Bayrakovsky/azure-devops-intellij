@@ -23,5 +23,8 @@ import com.intellij.openapi.project.Project;
 import com.microsoft.alm.plugin.idea.tfvc.exceptions.TfsException;
 
 public interface ConflictsHandler {
-    void resolveConflicts(final Project project, final ResolveConflictHelper conflictHelper) throws TfsException;
+    /**
+     * @return true if there are no conflicts left
+     */
+    boolean resolveConflicts(final Project project, final ResolveConflictHelper conflictHelper) throws TfsException;
 }

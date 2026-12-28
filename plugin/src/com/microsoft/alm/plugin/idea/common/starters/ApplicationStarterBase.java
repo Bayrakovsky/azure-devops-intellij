@@ -3,11 +3,16 @@
 
 package com.microsoft.alm.plugin.idea.common.starters;
 
+import com.intellij.ide.CliResult;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ApplicationStarter;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
+import com.microsoft.alm.plugin.idea.common.services.LocalizationServiceImpl;
+import kotlin.coroutines.Continuation;
 import org.apache.commons.lang.StringUtils;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -95,15 +100,7 @@ public abstract class ApplicationStarterBase implements ApplicationStarter {
     public void main(List<String> args) {
         logger.debug("Args passed to Azure DevOps to process: {}", args);
         try {
-            if (StringUtils.startsWithIgnoreCase(args.get(1), URI_PREFIX)) {
-                // pass the uri but after removing it's prefix since it isn't needed anymore
-                processUri(args.get(1).replaceFirst(URI_PREFIX, StringUtils.EMPTY));
-            } else {
-                List<String> argsList = new ArrayList<String>(args);
-                // remove first arg which is just the generic command "vsts" that got us to this point
-                argsList.remove(0);
-                processCommand(argsList);
-            }
+            process(args);
         } catch (Exception e) {
             logger.error(TfPluginBundle.message(TfPluginBundle.KEY_CHECKOUT_ERRORS_UNEXPECTED, e.getMessage()));
             saveAll();
@@ -121,8 +118,46 @@ public abstract class ApplicationStarterBase implements ApplicationStarter {
         saveAll();
     }
 
+    private void process(final List<String> args) throws UnsupportedEncodingException {
+        if (StringUtils.startsWithIgnoreCase(args.get(1), URI_PREFIX)) {
+            // pass the uri but after removing it's prefix since it isn't needed anymore
+            processUri(args.get(1).replaceFirst(URI_PREFIX, StringUtils.EMPTY));
+        } else {
+            List<String> argsList = new ArrayList<String>(args);
+            // remove first arg which is just the generic command "vsts" that got us to this point
+            argsList.remove(0);
+            processCommand(argsList);
+        }
+    }
+
     @Override
     public boolean canProcessExternalCommandLine() {
         return true;
+    }
+
+    /**
+     * Processes the command if the IDE is already running: the second process passes its arguments to the first one.
+     *
+     * @return the result of the command. The IDE shows the message to the user if the command has failed.
+     */
+    @Override
+    public Object processExternalCommandLine(@NotNull final List<String> args,
+                                             @Nullable final String currentDirectory,
+                                             @NotNull final Continuation<? super CliResult> continuation) {
+        logger.debug("Args passed to the running IDE to process: {}", args);
+        if (!checkArguments(args)) {
+            return new CliResult(1, getUsageMessage());
+        }
+
+        try {
+            process(args);
+        } catch (Exception e) {
+            logger.warn("Unable to process the command", e);
+            return new CliResult(1, TfPluginBundle.message(TfPluginBundle.KEY_CHECKOUT_ERRORS_UNEXPECTED,
+                    LocalizationServiceImpl.getInstance().getExceptionMessage(e)));
+        }
+
+        saveAll();
+        return CliResult.OK;
     }
 }

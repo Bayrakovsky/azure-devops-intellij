@@ -84,7 +84,7 @@ public class TFSDiffProvider extends DiffProviderEx {
                 return TFSContentRevision.create(project, path, getChangeset(vcsRevisionNumber), getModificationDate(vcsRevisionNumber));
             } catch (Exception e) {
                 logger.warn("Unable to create file content", e);
-                AbstractVcsHelper.getInstance(project).showError(new VcsException(e), TFSVcs.TFVC_NAME);
+                AbstractVcsHelper.getInstance(project).showError(TFSVcs.convertToVcsException(e), TFSVcs.TFVC_NAME);
                 return null;
             }
         }
@@ -157,6 +157,9 @@ public class TFSDiffProvider extends DiffProviderEx {
             if (revisionNumber != VcsRevisionNumber.NULL) {
                 return new ItemLatestState(revisionNumber, true, false);
             }
+        } catch (final AssertionError e) {
+            // The client library reports this way that the server has no such item, e.g. if the file was renamed locally
+            logger.warn("The item was not found on the server: " + localPath.getPath(), e);
         } catch (final Exception e) {
             logger.warn("Unable to getLastRevision", e);
             AbstractVcsHelper.getInstance(project).showError(

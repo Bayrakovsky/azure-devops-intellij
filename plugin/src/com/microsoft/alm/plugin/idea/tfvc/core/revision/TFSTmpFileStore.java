@@ -23,43 +23,35 @@ import com.intellij.openapi.util.io.FileUtil;
 import com.microsoft.alm.plugin.idea.tfvc.core.tfs.TfsFileUtil;
 import com.microsoft.alm.plugin.idea.tfvc.exceptions.TfsException;
 import org.jetbrains.annotations.NonNls;
-import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 
 public class TFSTmpFileStore implements TFSContentStore {
     @NonNls
     private static final String TMP_FILE_NAME = "idea_tfs";
     private static String myTfsTmpDir;
 
-    @Nullable
-    public static TFSContentStore find(final String localPath, final int revision) throws IOException {
-        File tmpFile = new File(createTmpFileName(localPath, revision));
-        if (tmpFile.exists()) {
-            return new TFSTmpFileStore(tmpFile);
-        }
-        return null;
-    }
-
     private final File myTmpFile;
 
-    TFSTmpFileStore(final String localPath, final int revision) throws IOException {
-        myTmpFile = new File(createTmpFileName(localPath, revision));
+    TFSTmpFileStore(final String localPath, final int revision, final String actualPath) throws IOException {
+        myTmpFile = new File(createTmpFileName(localPath, revision, actualPath));
         myTmpFile.deleteOnExit();
     }
 
-    private static String createTmpFileName(final String localPath, final int revision) throws IOException {
-        return getTfsTmpDir() + File.separator + localPath.hashCode() + "." + revision;
+    /**
+     * The same local path may have another server path for the same revision, e.g. it's the source of a merge.
+     */
+    private static String createTmpFileName(final String localPath, final int revision, final String actualPath) throws IOException {
+        final String paths = localPath + "\n" + actualPath;
+        return getTfsTmpDir() + File.separator + UUID.nameUUIDFromBytes(paths.getBytes(StandardCharsets.UTF_8)) + "." + revision;
     }
 
-    TFSTmpFileStore(final File tmpFile) {
-        myTmpFile = tmpFile;
-    }
-
-    private static String getTfsTmpDir() throws IOException {
+    private static synchronized String getTfsTmpDir() throws IOException {
         if (myTfsTmpDir == null) {
             File tmpDir = FileUtil.createTempFile(TMP_FILE_NAME, "");
             tmpDir.delete();

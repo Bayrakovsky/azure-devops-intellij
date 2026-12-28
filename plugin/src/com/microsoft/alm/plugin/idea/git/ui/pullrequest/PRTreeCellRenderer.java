@@ -4,9 +4,9 @@
 package com.microsoft.alm.plugin.idea.git.ui.pullrequest;
 
 
-import com.intellij.ui.JBColor;
 import com.intellij.ui.SimpleColoredComponent;
 import com.intellij.ui.SimpleTextAttributes;
+import com.intellij.util.ui.UIUtil;
 import com.microsoft.alm.plugin.idea.common.resources.Icons;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
 import com.microsoft.alm.plugin.idea.common.utils.DateHelper;
@@ -59,12 +59,12 @@ public class PRTreeCellRenderer extends DefaultTreeCellRenderer {
             final PRTreeNode rootNode = ((PRTreeNode) value);
             final SimpleColoredComponent component = new SimpleColoredComponent();
             final SimpleTextAttributes regularTextAttributes = selected && hasFocus ?
-                    new SimpleTextAttributes(SimpleTextAttributes.STYLE_BOLD, JBColor.WHITE)
+                    new SimpleTextAttributes(SimpleTextAttributes.STYLE_BOLD, UIUtil.getTreeSelectionForeground(true))
                     : SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES;
             component.append(rootNode.toString(), regularTextAttributes);
             component.append(" ");
             final SimpleTextAttributes italicTextAttributes = selected && hasFocus ?
-                    new SimpleTextAttributes(SimpleTextAttributes.STYLE_ITALIC, JBColor.WHITE) :
+                    new SimpleTextAttributes(SimpleTextAttributes.STYLE_ITALIC, UIUtil.getTreeSelectionForeground(true)) :
                     SimpleTextAttributes.GRAY_ITALIC_ATTRIBUTES;
             component.append(TfPluginBundle.message(TfPluginBundle.KEY_VCS_PR_VIEW_DETAILS_COUNT, rootNode.getChildCount()),
                     italicTextAttributes);

@@ -19,9 +19,11 @@
 
 package com.microsoft.alm.plugin.idea.tfvc.core;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.intellij.openapi.application.Application;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.command.undo.UndoManager;
+import com.intellij.openapi.diagnostic.ControlFlowException;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vcs.AbstractVcsHelper;
@@ -44,6 +46,7 @@ import kotlinx.coroutines.Job;
 import kotlinx.coroutines.SupervisorKt;
 import org.apache.commons.lang.StringUtils;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -53,6 +56,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 public class TFSFileListener extends VcsVFSListener {
@@ -93,20 +97,18 @@ public class TFSFileListener extends VcsVFSListener {
             return;
         }
 
-        final List<String> filePaths = TfsFileUtil.getFilePathStrings(addedFiles);
-        final List<PendingChange> pendingChanges = new ArrayList<>();
-
+        final AtomicReference<List<PendingChange>> pendingChanges = new AtomicReference<>();
         application.invokeAndWait(() -> ProgressManager.getInstance().runProcessWithProgressSynchronously(() -> {
             ProgressManager.getInstance().getProgressIndicator().setIndeterminate(true);
-            TfvcClient client = TfvcClient.getInstance();
-            pendingChanges.addAll(
-                    client.getStatusForFiles(
-                            myProject,
-                            TFSVcs.getInstance(myProject).getServerContext(true),
-                            filePaths));
+            pendingChanges.set(getPendingChanges(myProject, addedFiles));
         }, TfPluginBundle.message(TfPluginBundle.KEY_TFVC_ADD_SCHEDULING), false, myProject));
 
-        for (final PendingChange pendingChange : pendingChanges) {
+        if (pendingChanges.get() == null) {
+            // The files can't be added anyway. They are shown as unversioned as soon as their status is available.
+            return;
+        }
+
+        for (final PendingChange pendingChange : pendingChanges.get()) {
             StatusProvider.visitByStatus(new StatusProvider.StatusAdapter() {
                 public void checkedOutForEdit(final @NotNull FilePath localPath,
                                               final boolean localItemExists,
@@ -149,6 +151,30 @@ public class TFSFileListener extends VcsVFSListener {
 
         if (!addedFiles.isEmpty()) {
             application.invokeAndWait(() -> super.executeAdd(addedFiles, copyFromMap));
+        }
+    }
+
+    /**
+     * This listener is called for every new file, so an unavailable client must not end up with an internal error of the
+     * IDE every time.
+     *
+     * @return null if the client isn't available, e.g. if its license agreement isn't accepted yet.
+     */
+    @Nullable
+    @VisibleForTesting
+    static List<PendingChange> getPendingChanges(final Project project, final List<VirtualFile> files) {
+        try {
+            return TfvcClient.getInstance().getStatusForFiles(
+                    project,
+                    TFSVcs.getInstance(project).getServerContext(true),
+                    TfsFileUtil.getFilePathStrings(files));
+        } catch (final RuntimeException e) {
+            if (e instanceof ControlFlowException) {
+                throw e;
+            }
+
+            logger.warn("Failed to get the status of the new files", e);
+            return null;
         }
     }
 

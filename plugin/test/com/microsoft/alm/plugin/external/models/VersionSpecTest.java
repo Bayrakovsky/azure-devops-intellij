@@ -7,6 +7,7 @@ import com.microsoft.alm.plugin.AbstractTest;
 import org.junit.Assert;
 import org.junit.Test;
 
+import java.text.SimpleDateFormat;
 import java.util.Date;
 
 public class VersionSpecTest extends AbstractTest {
@@ -38,6 +39,18 @@ public class VersionSpecTest extends AbstractTest {
     @Test(expected = RuntimeException.class)
     public void testCreate_null_date() {
         VersionSpec spec1 = VersionSpec.create((Date) null);
+    }
+
+    /** TF doesn't understand the format of Date.toString. */
+    @Test
+    public void testCreate_date() throws Exception {
+        Date date = new Date(1798402302000L);
+
+        VersionSpec spec = VersionSpec.create(date);
+
+        Assert.assertEquals(VersionSpec.Type.DateTime, spec.getType());
+        Assert.assertTrue(spec.getValue(), spec.getValue().matches("2026-12-2\\dT\\d\\d:\\d\\d:42[+-]\\d{4}"));
+        Assert.assertEquals(date, new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ").parse(spec.getValue()));
     }
 
     @Test

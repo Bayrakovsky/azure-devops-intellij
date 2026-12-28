@@ -7,7 +7,6 @@ import com.intellij.execution.ExecutionException;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.PathManager;
-import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.SystemInfo;
 import com.microsoft.alm.plugin.external.commands.ToolEulaNotAcceptedException;
@@ -15,6 +14,7 @@ import com.microsoft.alm.plugin.idea.common.settings.SettingsChangedNotifier;
 import com.microsoft.alm.plugin.idea.tfvc.ui.settings.EULADialog;
 import com.microsoft.alm.plugin.idea.tfvc.ui.settings.LicenseKind;
 import com.microsoft.alm.plugin.services.PropertyService;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Path;
@@ -53,7 +53,7 @@ public class ReactiveTfvcClientHolder implements Disposable {
         ensureEulaAccepted(project);
 
         synchronized (myClientLock) {
-            if (myClient == null || myClient.isCompletedExceptionally() || myClient.isCancelled()) {
+            if (myClient == null || hasFailed(myClient)) {
                 try {
                     return myClient = createNewClientAsync();
                 } catch (Throwable t) {
@@ -67,6 +67,13 @@ public class ReactiveTfvcClientHolder implements Disposable {
         }
     }
 
+    /**
+     * The client process may fail to start, and it may also crash or be killed later.
+     */
+    private static boolean hasFailed(@NotNull CompletableFuture<ReactiveTfvcClientHost> client) {
+        return client.isCompletedExceptionally() || client.isDone() && !client.join().isAlive();
+    }
+
     @Override
     public void dispose() {
         destroyClientIfExists();
@@ -76,18 +83,11 @@ public class ReactiveTfvcClientHolder implements Disposable {
         PropertyService propertyService = PropertyService.getInstance();
         String eulaAccepted = propertyService.getProperty(PropertyService.PROP_TF_SDK_EULA_ACCEPTED);
         if (!"true".equalsIgnoreCase(eulaAccepted)) {
-            if (EULADialog.isEulaDialogAllowed()) {
-                // Never invokeAndWait here: getClient is often called from a background thread holding a read lock,
-                // and waiting for the EDT from under it deadlocks the IDE. Show the dialog asynchronously and fail
-                // this request; after the user accepts the EULA, the next client request will succeed.
-                ApplicationManager.getApplication().invokeLater(
-                        () -> EULADialog.forTfsSdk(project).showAndGet(),
-                        ModalityState.any()); // EULA should be shown even if there's a modal dialog (e.g. a commit one)
-            }
-
-            throw new ToolEulaNotAcceptedException(
-                    LicenseKind.TfsSdk,
-                    "EULA acceptance is required to use the reactive TF client");
+            // Never wait here: getClient is often called from a background thread holding a read lock, and waiting for the
+            // EDT from under it deadlocks the IDE. Show the dialog asynchronously and fail this request; after the user
+            // accepts the EULA, the next client request will succeed.
+            EULADialog.requestAcceptance(LicenseKind.TfsSdk, project);
+            throw new ToolEulaNotAcceptedException(LicenseKind.TfsSdk);
         }
     }
 

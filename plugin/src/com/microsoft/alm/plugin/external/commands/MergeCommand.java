@@ -15,6 +15,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 
 /**
@@ -92,7 +94,8 @@ public class MergeCommand extends Command<MergeResults> {
         final List<String> lines = new ArrayList<String>();
 
         // Go thru stderr and parse out the conflicts/errors/warnings
-        for (final String line : getLines(stderr)) {
+        // After ten operations the tool repeats all of them in the summary
+        for (final String line : new LinkedHashSet<String>(Arrays.asList(getLines(stderr)))) {
             if (StringUtils.startsWithIgnoreCase(line, CONFLICT_PREFIX)) {
                 // Just a conflict - add it to the lines
                 lines.add(line);
@@ -159,7 +162,9 @@ public class MergeCommand extends Command<MergeResults> {
         parts = StringUtils.split(target, VERSION_SEPARATOR);
         final String targetFilename = parts.length > 0 ? parts[0] : StringUtils.EMPTY;
         final String targetVersion = parts.length > 1 ? parts[1] : StringUtils.EMPTY;
-        final VersionSpec.Range range = VersionSpec.Range.create(sourceVersionRange);
+        final VersionSpec.Range range = StringUtils.isEmpty(sourceVersionRange) ?
+                new VersionSpec.Range(VersionSpec.LATEST, VersionSpec.LATEST) :
+                VersionSpec.Range.create(sourceVersionRange);
         return new MergeMapping(sourceFilename, targetFilename, range,
                 VersionSpec.create(targetVersion), serverStatusTypes, isConflict);
     }

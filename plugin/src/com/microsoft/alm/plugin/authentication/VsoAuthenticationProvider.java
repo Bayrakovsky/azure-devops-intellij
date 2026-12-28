@@ -94,7 +94,7 @@ public class VsoAuthenticationProvider implements AuthenticationProvider {
 
             @Override
             public void onFailure(Throwable t) {
-                logger.error("getAuthenticationInfoAsync failed", t);
+                logger.warn("getAuthenticationInfoAsync failed", t);
                 clearAuthenticationDetails(serverUri);
                 AuthenticationListener.Helper.authenticated(listener, AuthenticationInfo.NONE, t);
             }

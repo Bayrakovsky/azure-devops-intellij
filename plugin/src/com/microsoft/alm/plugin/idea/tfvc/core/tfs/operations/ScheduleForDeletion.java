@@ -19,14 +19,15 @@
 
 package com.microsoft.alm.plugin.idea.tfvc.core.tfs.operations;
 
-import com.google.common.collect.ImmutableList;
+import com.intellij.openapi.diagnostic.ControlFlowException;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vcs.FilePath;
 import com.intellij.openapi.vcs.VcsException;
+import com.intellij.util.containers.CollectionFactory;
 import com.microsoft.alm.plugin.context.ServerContext;
 import com.microsoft.alm.plugin.external.models.PendingChange;
 import com.microsoft.alm.plugin.external.models.ServerStatusType;
-import com.microsoft.alm.plugin.external.utils.CommandUtils;
 import com.microsoft.alm.plugin.idea.tfvc.core.TFSVcs;
 import com.microsoft.alm.plugin.idea.tfvc.core.TfvcClient;
 import com.microsoft.alm.plugin.idea.tfvc.core.TfvcDeleteResult;
@@ -35,152 +36,132 @@ import com.microsoft.alm.plugin.idea.tfvc.core.tfs.StatusProvider;
 import com.microsoft.alm.plugin.idea.tfvc.core.tfs.TfsFileUtil;
 import com.microsoft.tfs.model.connector.TfsLocalPath;
 import com.microsoft.tfs.model.connector.TfsPath;
-import org.apache.commons.lang.StringUtils;
+import com.microsoft.tfs.model.connector.TfsServerPath;
 import org.jetbrains.annotations.NotNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.nio.file.Path;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * Deletes a list of files through TFVC
+ * Deletes a list of files through TFVC. The files are already missing on the disk.
  */
 public class ScheduleForDeletion {
     public static final Logger logger = LoggerFactory.getLogger(ScheduleForDeletion.class);
 
     public static Collection<VcsException> execute(final Project project, final List<? extends FilePath> files) {
-        // choose roots
-        // find if changes need reverted and revert them
-        // schedule roots for deletion using their original names
-
         final Collection<VcsException> errors = new ArrayList<>();
-
-        final List<String> filePaths = new ArrayList<>(files.size());
-        for (final FilePath filePath : files) {
-            filePaths.add(filePath.getPath());
-        }
-
         try {
-            final List<PendingChange> pendingChanges = new ArrayList<>();
-            final List<String> revert = new ArrayList<>();
-            final Set<String> scheduleForDeletion = new HashSet<>();
-            final ServerContext context = TFSVcs.getInstance(project).getServerContext(true);
-
-            TfvcClient client = TfvcClient.getInstance();
-            for (final String path : filePaths) {
-                List<PendingChange> fileChanges = client.getStatusForFiles(project, context, ImmutableList.of(path));
-
-                // deleting a file that has no changes
-                if (fileChanges.isEmpty()) {
-                    scheduleForDeletion.add(path);
-                } else {
-                    pendingChanges.addAll(fileChanges);
-                }
+            deleteFiles(project, files);
+        } catch (final IOException | RuntimeException e) {
+            if (e instanceof ControlFlowException) {
+                throw (RuntimeException) e;
             }
 
-            for (final PendingChange pendingChange : pendingChanges) {
-                StatusProvider.visitByStatus(new StatusProvider.StatusAdapter() {
-
-                    public void unversioned(final @NotNull FilePath localPath, final boolean localItemExists,
-                                            final @NotNull ServerStatus serverStatus) {
-                        // if an unversioned delete, IDE has already deleted the file and now TFVC has to delete it
-                        if (pendingChange.getChangeTypes().contains(ServerStatusType.DELETE)) {
-                            logger.info("ScheduleForDeletion: unversioned deleted file " + localPath.getPath());
-                            scheduleForDeletion.add(StringUtils.isNotEmpty(pendingChange.getSourceItem()) ? pendingChange.getSourceItem() : pendingChange.getLocalItem());
-                        } else {
-                            // do nothing because file isn't recognized
-                            logger.info("ScheduleForDeletion: do nothing for unversioned file " + localPath.getPath());
-                        }
-                    }
-
-                    public void checkedOutForEdit(final @NotNull FilePath localPath, final boolean localItemExists,
-                                                  final @NotNull ServerStatus serverStatus) {
-                        logger.info("ScheduleForDeletion: checkedOutForEdit file " + localPath.getPath());
-                        revert.add(pendingChange.getLocalItem());
-                        scheduleForDeletion.add(pendingChange.getLocalItem());
-                    }
-
-                    public void scheduledForAddition(final @NotNull FilePath localPath, final boolean localItemExists,
-                                                     final @NotNull ServerStatus serverStatus) {
-                        logger.info("ScheduleForDeletion: scheduledForAddition file " + localPath.getPath());
-                        revert.add(pendingChange.getLocalItem());
-                    }
-
-                    public void scheduledForDeletion(final @NotNull FilePath localPath, final boolean localItemExists,
-                                                     final @NotNull ServerStatus serverStatus) {
-                        logger.warn("ScheduleForDeletion: " + localPath + " already is deleted");
-                    }
-
-                    public void renamed(final @NotNull FilePath localPath, final boolean localItemExists,
-                                        final @NotNull ServerStatus serverStatus) {
-                        logger.info("ScheduleForDeletion: renamed file " + localPath.getPath());
-                        // revert local path but delete the source path since that is the original path before the rename
-                        revert.add(pendingChange.getLocalItem());
-                        scheduleForDeletion.add(pendingChange.getSourceItem());
-                    }
-
-                    public void renamedCheckedOut(final @NotNull FilePath localPath, final boolean localItemExists,
-                                                  final @NotNull ServerStatus serverStatus) {
-                        logger.info("ScheduleForDeletion: renamedCheckedOut file " + localPath.getPath());
-                        // revert local path but delete the source path since that is the original path before the rename
-                        revert.add(pendingChange.getLocalItem());
-                        scheduleForDeletion.add(pendingChange.getSourceItem());
-                    }
-
-                    public void undeleted(final @NotNull FilePath localPath, final boolean localItemExists,
-                                          final @NotNull ServerStatus serverStatus) {
-                        logger.info("ScheduleForDeletion: undeleted file " + localPath.getPath());
-                        revert.add(pendingChange.getLocalItem());
-                    }
-                }, pendingChange);
-            }
-
-            if (!revert.isEmpty()) {
-                List<TfsPath> pathsForUndo = revert.stream().map(TfsLocalPath::new).collect(Collectors.toList());
-                client.undoLocalChanges(project, context, pathsForUndo);
-            }
-
-            final List<String> confirmedDeletedFiles = new ArrayList<>();
-            if (!scheduleForDeletion.isEmpty()) {
-                // a workspace is needed since some paths are server paths, all changes will have the same workspace so
-                // just get it from the first change (list isn't empty since deletes were found)
-                // if no pending changes exist a workspace isn't needed b/c a local path is being used
-                final String workspace;
-                if (!pendingChanges.isEmpty()) {
-                    workspace = pendingChanges.get(0).getWorkspace();
-                } else {
-                    workspace = StringUtils.EMPTY;
-                }
-
-                TfvcDeleteResult deleteResult = CommandUtils.deleteFiles(
-                        context,
-                        new ArrayList<>(scheduleForDeletion),
-                        workspace,
-                        false);
-                deleteResult.throwIfErrorMessagesAreNotEmpty();
-                deleteResult.throwIfNotFoundPathsAreNotEmpty();
-
-                List<String> deletedPaths = deleteResult.getDeletedPaths().stream()
-                        .map(Path::toString)
-                        .collect(Collectors.toList());
-                confirmedDeletedFiles.addAll(deletedPaths);
-            }
-
-            for (final FilePath expectedDeletedFile : files) {
-                if (confirmedDeletedFiles.contains(expectedDeletedFile.getPath())) {
-                    TfsFileUtil.markFileDirty(project, expectedDeletedFile);
-                }
-            }
-        } catch (Throwable t) {
-            logger.warn("executeDelete experienced a failure while looking for altered files to delete", t);
-            errors.add(TFSVcs.convertToVcsException(t));
+            logger.warn("Failed to delete the missing files", e);
+            errors.add(TFSVcs.convertToVcsException(e));
+        } finally {
+            // a deleted directory has more items than the list contains
+            TfsFileUtil.markDirtyRecursively(project, new ArrayList<>(files));
         }
+
         return errors;
+    }
+
+    private static void deleteFiles(final Project project, final List<? extends FilePath> files) throws IOException {
+        final ServerContext context = TFSVcs.getInstance(project).getServerContext(true);
+        final TfvcClient client = TfvcClient.getInstance();
+        final List<PendingChange> pendingChanges = client.getStatusForFiles(
+                project,
+                context,
+                files.stream().map(FilePath::getPath).collect(Collectors.toList()));
+        if (pendingChanges == null) {
+            return; // the license agreement of the client hasn't been accepted
+        }
+
+        // TFVC doesn't delete an item that has other changes, so they have to be undone first
+        final List<TfsPath> itemsToUndo = new ArrayList<>();
+        final List<TfsPath> itemsToDelete = new ArrayList<>();
+        for (final PendingChange pendingChange : pendingChanges) {
+            final TfsLocalPath localItem = TfsFileUtil.createLocalPath(pendingChange.getLocalItem());
+            StatusProvider.visitByStatus(new StatusProvider.StatusAdapter() {
+                @Override
+                public void unversioned(final @NotNull FilePath localPath, final boolean localItemExists,
+                                        final @NotNull ServerStatus serverStatus) {
+                    // TFVC has noticed that the file is missing, and has to be told that it isn't needed anymore
+                    if (pendingChange.getChangeTypes().contains(ServerStatusType.DELETE)) {
+                        itemsToDelete.add(localItem);
+                    }
+                }
+
+                @Override
+                public void checkedOutForEdit(final @NotNull FilePath localPath, final boolean localItemExists,
+                                              final @NotNull ServerStatus serverStatus) {
+                    itemsToUndo.add(localItem);
+                    itemsToDelete.add(localItem);
+                }
+
+                @Override
+                public void locked(final @NotNull FilePath localPath, final boolean localItemExists,
+                                   final @NotNull ServerStatus serverStatus) {
+                    itemsToDelete.add(localItem);
+                }
+
+                @Override
+                public void scheduledForAddition(final @NotNull FilePath localPath, final boolean localItemExists,
+                                                 final @NotNull ServerStatus serverStatus) {
+                    itemsToUndo.add(localItem);
+                }
+
+                @Override
+                public void renamed(final @NotNull FilePath localPath, final boolean localItemExists,
+                                    final @NotNull ServerStatus serverStatus) {
+                    itemsToUndo.add(localItem);
+                    // undo returns the item to its old place, so that's where it has to be deleted
+                    itemsToDelete.add(serverStatus.isMoved()
+                            ? new TfsServerPath(pendingChange.getWorkspace(), serverStatus.sourceItem)
+                            : localItem);
+                }
+
+                @Override
+                public void renamedCheckedOut(final @NotNull FilePath localPath, final boolean localItemExists,
+                                              final @NotNull ServerStatus serverStatus) {
+                    renamed(localPath, localItemExists, serverStatus);
+                }
+
+                @Override
+                public void undeleted(final @NotNull FilePath localPath, final boolean localItemExists,
+                                      final @NotNull ServerStatus serverStatus) {
+                    itemsToUndo.add(localItem); // it's deleted again after that
+                }
+            }, pendingChange);
+        }
+
+        final Set<String> changedPaths = CollectionFactory.createFilePathSet();
+        for (final PendingChange pendingChange : pendingChanges) {
+            changedPaths.add(FileUtil.toSystemIndependentName(pendingChange.getLocalItem()));
+        }
+        for (final FilePath file : files) {
+            if (!changedPaths.contains(file.getPath())) {
+                itemsToDelete.add(TfsFileUtil.createLocalPath(file));
+            }
+        }
+
+        if (!itemsToUndo.isEmpty()) {
+            logger.info("Undoing changes of {} missing items", itemsToUndo.size());
+            client.undoLocalChanges(project, context, itemsToUndo);
+        }
+
+        if (!itemsToDelete.isEmpty()) {
+            final TfvcDeleteResult deleteResult =
+                    client.deleteFilesRecursively(project, context, TfsFileUtil.withoutNestedItems(itemsToDelete));
+            deleteResult.throwIfErrorMessagesAreNotEmpty();
+            deleteResult.throwIfNotFoundPathsAreNotEmpty();
+        }
     }
 }

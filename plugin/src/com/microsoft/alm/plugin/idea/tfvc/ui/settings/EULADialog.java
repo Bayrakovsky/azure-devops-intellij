@@ -6,10 +6,15 @@ package com.microsoft.alm.plugin.idea.tfvc.ui.settings;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.ui.DialogWrapper;
+import com.intellij.openapi.ui.Messages;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.SystemInfo;
+import com.intellij.openapi.vcs.changes.VcsDirtyScopeManager;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.util.ui.JBUI;
 import com.microsoft.alm.helpers.Path;
@@ -18,7 +23,6 @@ import com.microsoft.alm.plugin.external.reactive.ReactiveTfvcClientHolder;
 import com.microsoft.alm.plugin.external.tools.TfTool;
 import com.microsoft.alm.plugin.external.utils.ProcessHelper;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
-import com.microsoft.alm.plugin.idea.common.utils.IdeaHelper;
 import com.microsoft.alm.plugin.idea.tfvc.core.TFVCNotifications;
 import com.microsoft.alm.plugin.services.PropertyService;
 import org.jetbrains.annotations.NotNull;
@@ -34,15 +38,20 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Paths;
 import java.util.Arrays;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import java.util.jar.JarFile;
 
 public class EULADialog extends DialogWrapper {
-    private static boolean isDialogOnScreen = false;
     private final static org.slf4j.Logger logger = LoggerFactory.getLogger(EULADialog.class);
-    private static boolean myWasShow = false;
+    private static final LicenseRequests ourRequests = new LicenseRequests(
+            action -> ApplicationManager.getApplication().invokeLater(
+                    action,
+                    ModalityState.any()), // it should be shown even if there's a modal dialog (e.g. a commit one)
+            EULADialog::isWaitingAllowed,
+            EULADialog::askUser);
     private final JBScrollPane myScrollPane;
     private final Boolean myEulaTextFound;
 
@@ -61,6 +70,8 @@ public class EULADialog extends DialogWrapper {
         if (isPlainText) {
             JTextArea textArea = new JTextArea();
             textArea.setText(eulaText);
+            textArea.setLineWrap(true);
+            textArea.setWrapStyleWord(true);
             textArea.setMinimumSize(null);
             textArea.setEditable(false);
             textArea.setCaretPosition(0);
@@ -83,6 +94,7 @@ public class EULADialog extends DialogWrapper {
 
         myScrollPane = new JBScrollPane(component);
         myScrollPane.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        myScrollPane.setPreferredSize(JBUI.size(800, 600)); // otherwise it's the size of the whole text
 
         setModal(true);
         setTitle(title);
@@ -105,7 +117,7 @@ public class EULADialog extends DialogWrapper {
                 EULADialog::acceptClientEula);
     }
 
-    public static EULADialog forTfsSdk(@Nullable Project project) {
+    private static EULADialog forTfsSdk(@Nullable Project project) {
         return new EULADialog(
                 project,
                 "Team Foundation SDK for Java License Terms",
@@ -116,41 +128,24 @@ public class EULADialog extends DialogWrapper {
 
     @Nullable
     private static String getCommandLineClientEulaText() {
-        JarFile jarFile = null;
-        InputStream eulaStream = null;
-        String jarName = "com.microsoft.tfs.client.common.jar";
-        try {
-            String tfLocation = TfTool.getLocation();
-            if (tfLocation == null) {
-                return null;
-            }
-
-            String path = Path.combine(Path.combine(Path.getDirectoryName(tfLocation), "lib"), jarName);
-            jarFile = new JarFile(path);
-            eulaStream = jarFile.getInputStream(jarFile.getEntry("eula.txt"));
-
-            return new String(eulaStream.readAllBytes(), StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            logger.error("Cannot read EULA text from: " + jarName, e);
-        } finally {
-            if (eulaStream != null) {
-                try {
-                    eulaStream.close();
-
-                } catch (IOException e) {
-                    logger.error("Cannot eulaStream properly", e);
-                }
-            }
-            if (jarFile != null) {
-                try {
-                    jarFile.close();
-
-                } catch (IOException e) {
-                    logger.error("Cannot jarFile properly", e);
-                }
-            }
+        String tfLocation = TfTool.getLocation();
+        if (tfLocation == null) {
+            return null;
         }
-        return null;
+
+        try {
+            // The client may be started through a link
+            java.nio.file.Path clientPath = Paths.get(tfLocation).toRealPath();
+            java.nio.file.Path jarPath = clientPath.resolveSibling("lib").resolve("com.microsoft.tfs.client.common.jar");
+            try (JarFile jarFile = new JarFile(jarPath.toFile());
+                 InputStream eulaStream = jarFile.getInputStream(jarFile.getEntry("eula.txt"))) {
+                return new String(eulaStream.readAllBytes(), StandardCharsets.UTF_8);
+            }
+        } catch (IOException | InvalidPathException e) {
+            // e.g. it's a script which starts the client from another folder
+            logger.warn("Cannot read EULA text of the client " + tfLocation, e);
+            return null;
+        }
     }
 
     @Nullable
@@ -164,32 +159,15 @@ public class EULADialog extends DialogWrapper {
         }
     }
 
-    @Override
-    public void show() {
-        if (myEulaTextFound) {
-            if (isDialogOnScreen) {
-                logger.warn("A EULA dialog is on screen; ignoring attempt to open a second one");
-                return;
-            }
-
-            isDialogOnScreen = true;
-            super.show();
-        }
-    }
-
-    @Override
-    protected void dispose() {
-        ApplicationManager.getApplication().assertIsDispatchThread();
-        isDialogOnScreen = false;
-        super.dispose();
-    }
-
     @TestOnly
     public static void acceptClientEula() throws IOException, InterruptedException {
         String tfLocation = TfTool.getLocation();
         Process process = ProcessHelper.startProcess(
                 Path.getDirectoryName(tfLocation), Arrays.asList(tfLocation, "eula", SystemInfo.isWindows ? "/accept" : "-accept"));
-        process.waitFor();
+        int exitCode = process.waitFor();
+        if (exitCode != 0 && exitCode != 1) { // 1: it was accepted before
+            throw new IOException("The client hasn't accepted the EULA, its exit code is " + exitCode);
+        }
     }
 
     @TestOnly
@@ -203,6 +181,7 @@ public class EULADialog extends DialogWrapper {
         try {
             onAccept.run();
             close(OK_EXIT_CODE);
+            refreshStatuses();
         } catch (Exception e) {
             logger.error("Can't accept EULA", e);
             doCancelAction();
@@ -216,97 +195,86 @@ public class EULADialog extends DialogWrapper {
     }
 
     /**
-     * Shows the EULA dialog if it wasn't previously shown in the current session.
-     *
-     * @param project project for which the dialog should be shown.
-     * @return null if dialog was previously shown; true if dialog was shown and the user clicked "Accept"; false if the
-     * dialog was shown and the user clicked "Decline".
-     */
-    @Nullable
-    public static synchronized Boolean showDialogIfNeeded(
-            @NotNull LicenseKind licenseKind,
-            @Nullable final Project project) {
-        if (!myWasShow) {
-            var dialog = licenseKind == LicenseKind.TfsSdk
-                    ? forTfsSdk(project)
-                    : forCommandLineClient(project);
-            boolean result = dialog.showAndGet();
-            myWasShow = true;
-            return result;
-        }
-
-        return null;
-    }
-
-    /**
-     * Executes the activity and shows the EULA dialog if necessary.
+     * Executes the activity and shows the license agreement if it's necessary.
      *
      * @param activity activity to execute on the current thread. May be executed twice if it throws a
      *                 {@link ToolEulaNotAcceptedException}.
-     * @throws ToolEulaNotAcceptedException will be thrown if the user was presented by the EULA dialog and didn't
-     *                                      accept it.
-     * @return either the activity result or null if it was impossible to show the EULA dialog, and it wasn't accepted.
+     * @throws ToolEulaNotAcceptedException will be thrown if the user has declined the license agreement.
+     * @return either the activity result or null if the license isn't accepted yet, and the current thread may not wait
+     * for the user.
      */
     public static <T> @Nullable T executeWithGuard(@Nullable Project project, @NotNull Supplier<T> activity) {
-        T result;
-        try {
-            result = activity.get();
-        } catch (ToolEulaNotAcceptedException ex) {
-            var licenseKind = ex.getLicenseKind();
-            logger.warn("EULA not accepted for " + licenseKind);
-            if (!isEulaDialogAllowed()) {
-                notifyAboutEula(licenseKind, project);
-                return null;
-            }
-
-            AtomicBoolean isAccepted = new AtomicBoolean();
-
-            IdeaHelper.runOnUIThread(() -> {
-                Boolean wasAccepted = EULADialog.showDialogIfNeeded(licenseKind, project);
-                logger.info("EULADialog.showDialogIfNeeded result: {}", wasAccepted);
-                if (wasAccepted != null) {
-                    isAccepted.set(wasAccepted);
-                }
-            }, true);
-
-            if (isAccepted.get()) {
-                logger.info("EULA accepted; repeating the operation");
-                result = activity.get();
-            } else {
-                logger.error("EULA was declined by the user");
-                throw ex;
-            }
-        }
-
-        return result;
+        return ourRequests.execute(project, activity);
     }
 
-    public static boolean isEulaDialogAllowed() {
+    /**
+     * Shows the license agreement if it wasn't shown in the current session, and doesn't wait for the answer.
+     */
+    public static void requestAcceptance(@NotNull LicenseKind licenseKind, @Nullable Project project) {
+        ourRequests.request(licenseKind, project);
+    }
+
+    /**
+     * Shows the license agreement if it wasn't shown in the current session, and waits for the answer if the current
+     * thread may do it.
+     *
+     * @return true if the license is accepted, so it makes sense to repeat the operation.
+     */
+    public static boolean askToAccept(@NotNull LicenseKind licenseKind) {
+        return ourRequests.ask(licenseKind, null);
+    }
+
+    /**
+     * Waiting for the UI thread from under a lock deadlocks the IDE.
+     */
+    private static boolean isWaitingAllowed() {
         var application = ApplicationManager.getApplication();
-        if (application == null) {
-            logger.info("application == null; assume EULA dialog is allowed.");
+        return application != null
+                && !application.isDispatchThread()
+                && !application.isReadAccessAllowed()
+                && !application.isWriteAccessAllowed();
+    }
+
+    private static boolean askUser(@NotNull LicenseKind licenseKind, @Nullable Project project) {
+        if (ApplicationManager.getApplication().isHeadlessEnvironment()) {
+            return false;
+        }
+
+        if (showLicense(licenseKind, project)) {
             return true;
         }
 
-        if (application.isReadAccessAllowed()) {
-            logger.warn("Read lock is currently held; EULA dialog is not allowed");
-            return false;
-        }
-
-        if (application.isWriteAccessAllowed()) {
-            logger.warn("Write lock is currently held; EULA dialog is not allowed");
-            return false;
-        }
-
-        return true;
+        // The license isn't shown again in this session, so leave a way to return to it
+        TFVCNotifications.notify(
+                licenseKind == LicenseKind.TfsSdk
+                        ? TFVCNotifications.createSdkEulaNotification()
+                        : TFVCNotifications.createCommandLineClientEulaNotification(),
+                project,
+                licenseKind);
+        return false;
     }
 
-    private static void notifyAboutEula(@NotNull LicenseKind licenseKind, @Nullable Project project) {
-        var forSdk = licenseKind == LicenseKind.TfsSdk;
-        var notification = forSdk
-                ? TFVCNotifications.createSdkEulaNotification()
-                : TFVCNotifications.createCommandLineClientEulaNotification();
-        TFVCNotifications.notify(notification, project, forSdk ? "SdkLicense" : "ClassicLicense");
+    private static boolean showLicense(@NotNull LicenseKind licenseKind, @Nullable Project project) {
+        EULADialog dialog = licenseKind == LicenseKind.TfsSdk ? forTfsSdk(project) : forCommandLineClient(project);
+        if (dialog.myEulaTextFound) {
+            return dialog.showAndGet();
+        }
+
+        String title = dialog.getTitle();
+        Disposer.dispose(dialog.getDisposable());
+        if (licenseKind == LicenseKind.CommandLineClient) {
+            Messages.showInfoMessage(project, TfPluginBundle.message(TfPluginBundle.KEY_TFVC_EULA_NOT_FOUND), title);
+        }
+        return false;
+    }
+
+    /**
+     * The operations which were refused have left errors, e.g. in the list of local changes.
+     */
+    private static void refreshStatuses() {
+        for (Project project : ProjectManager.getInstance().getOpenProjects()) {
+            VcsDirtyScopeManager.getInstance(project).markEverythingDirty();
+        }
     }
 
     public static class ShowTfvcSdkEulaAction extends AnAction implements DumbAware {
@@ -316,7 +284,7 @@ public class EULADialog extends DialogWrapper {
 
         @Override
         public void actionPerformed(@NotNull AnActionEvent e) {
-            forTfsSdk(e.getProject()).show();
+            showLicense(LicenseKind.TfsSdk, e.getProject());
         }
     }
 
@@ -327,7 +295,7 @@ public class EULADialog extends DialogWrapper {
 
         @Override
         public void actionPerformed(@NotNull AnActionEvent e) {
-            forCommandLineClient(e.getProject()).show();
+            showLicense(LicenseKind.CommandLineClient, e.getProject());
         }
     }
 }

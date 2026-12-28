@@ -6,7 +6,9 @@ package com.microsoft.alm.plugin.external.models;
 import com.microsoft.alm.common.utils.ArgumentHelper;
 import org.apache.commons.lang.StringUtils;
 
+import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.Locale;
 
 /**
  * This VersionSpec represents all the variations of a version string that TFVC supports.
@@ -123,7 +125,8 @@ public class VersionSpec {
         if (date == null) {
             throw new RuntimeException("Date cannot be null");
         }
-        return new VersionSpec(Type.DateTime, date.toString());
+        // TF accepts only a few formats, and this one doesn't depend on its time zone and language
+        return new VersionSpec(Type.DateTime, new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", Locale.ENGLISH).format(date));
     }
 
     public Type getType() {

@@ -9,7 +9,10 @@ import com.microsoft.alm.plugin.external.models.SyncResults;
 import org.junit.Assert;
 import org.junit.Test;
 
+import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 public class SyncCommandTest extends AbstractCommandTest {
@@ -135,6 +138,35 @@ public class SyncCommandTest extends AbstractCommandTest {
         Assert.assertEquals(1, results.getUpdatedFiles().size());
     }
 
+    /** The user has nothing to do, but the file has changed and has to be listed in the results of the update. */
+    @Test
+    public void testParseOutput_automaticMerge() {
+        final SyncCommand cmd = new SyncCommand(null, files, true);
+        final SyncResults results = cmd.parseOutput(
+                "/path/my project:\n" +
+                        "Automatically resolved conflict: edit: /path/my project/as is.txt as Auto Merge\n" +
+                        "Automatically resolved conflict: rename, edit: C:\\tmp\\test.txt as Take Theirs\n" +
+                        "Replacing other.txt\n",
+                "Conflict as is.txt - Unable to perform the get operation because you have a conflicting edit\n" +
+                        "Conflict test.txt - Unable to perform the get operation because you have a conflicting rename, edit\n");
+
+        Assert.assertEquals(Arrays.asList("/path/my project/as is.txt", "C:\\tmp\\test.txt"), results.getMergedFiles());
+        Assert.assertEquals(Collections.singletonList(new File("/path/my project", "other.txt").getPath()), results.getUpdatedFiles());
+        Assert.assertEquals(Collections.emptyList(), results.getExceptions());
+        Assert.assertTrue("Other conflicts may be left", results.doConflictsExists());
+    }
+
+    /** The local file is not under version control, the user has to choose one of the two files. */
+    @Test
+    public void testParseOutput_writableFile() {
+        final SyncCommand cmd = new SyncCommand(null, files, true);
+        final SyncResults results = cmd.parseOutput("/path/project:\n",
+                "Warning file.txt - Unable to perform the get operation because it is writable\n");
+
+        Assert.assertTrue(results.doConflictsExists());
+        Assert.assertEquals(Collections.emptyList(), results.getExceptions());
+    }
+
     @Test
     public void testParseOutput_errors() {
         final SyncCommand cmd = new SyncCommand(null, files, true);
@@ -152,6 +184,46 @@ public class SyncCommandTest extends AbstractCommandTest {
         Assert.assertEquals(1, results.getNewFiles().size());
         Assert.assertEquals(0, results.getUpdatedFiles().size());
         Assert.assertEquals(stderr, results.getExceptions().get(0).getMessage());
+    }
+
+    /** tf repeats all the messages in its summary, but there is a summary only after 10 operations or more. */
+    @Test
+    public void allProblemsAreReportedIfThereIsNoSummary() {
+        final SyncCommand cmd = new SyncCommand(null, files, true);
+        final String warning1 = "Warning - Unable to refresh 1.txt because you have a pending edit.";
+        final String warning2 = "Warning - Unable to refresh 2.txt because you have a pending edit.";
+        final String error = "TF10141: No files checked in: resolve the conflicts and try again.";
+
+        final SyncResults results = cmd.parseOutput(
+                "/path/project:\nGetting 3.txt\n",
+                warning1 + "\n" + warning2 + "\n" + error + "\n");
+
+        Assert.assertEquals(3, results.getExceptions().size());
+        Assert.assertEquals(warning1, results.getExceptions().get(0).getMessage());
+        Assert.assertTrue(results.getExceptions().get(0).isWarning());
+        Assert.assertEquals(warning2, results.getExceptions().get(1).getMessage());
+        Assert.assertEquals(error, results.getExceptions().get(2).getMessage());
+        Assert.assertFalse(results.getExceptions().get(2).isWarning());
+    }
+
+    @Test
+    public void problemsRepeatedInTheSummaryAreReportedOnce() {
+        final SyncCommand cmd = new SyncCommand(null, files, true);
+
+        final SyncResults results = cmd.parseOutput(
+                "/path/project:\nGetting 3.txt\n\n---- Summary: 0 conflicts, 2 warnings, 0 errors ----\n",
+                "Warning - Unable to refresh 1.txt because you have a pending edit.\n"
+                        + "Warning - Unable to refresh 2.txt because you have a pending edit.\n"
+                        + "Warning - Unable to refresh /path/project/1.txt because you have a pending edit.\n"
+                        + "Warning - Unable to refresh /path/project/2.txt because you have a pending edit.\n");
+
+        Assert.assertEquals(2, results.getExceptions().size());
+        Assert.assertEquals(
+                "Warning - Unable to refresh /path/project/1.txt because you have a pending edit.",
+                results.getExceptions().get(0).getMessage());
+        Assert.assertEquals(
+                "Warning - Unable to refresh /path/project/2.txt because you have a pending edit.",
+                results.getExceptions().get(1).getMessage());
     }
 
     @Test(expected = DollarInPathException.class)

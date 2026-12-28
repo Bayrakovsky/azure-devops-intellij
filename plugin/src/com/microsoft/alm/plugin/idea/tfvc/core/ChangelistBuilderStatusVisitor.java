@@ -25,28 +25,28 @@ import com.intellij.openapi.vcs.changes.Change;
 import com.intellij.openapi.vcs.changes.ChangelistBuilder;
 import com.intellij.openapi.vcs.changes.ContentRevision;
 import com.intellij.openapi.vcs.changes.CurrentContentRevision;
-import com.intellij.openapi.vfs.VirtualFile;
-import com.microsoft.alm.plugin.context.ServerContext;
-import com.microsoft.alm.plugin.external.models.ChangeSet;
-import com.microsoft.alm.plugin.external.utils.CommandUtils;
+import com.microsoft.alm.plugin.external.models.Workspace;
 import com.microsoft.alm.plugin.idea.tfvc.core.revision.TFSContentRevision;
 import com.microsoft.alm.plugin.idea.tfvc.core.tfs.ServerStatus;
 import com.microsoft.alm.plugin.idea.tfvc.core.tfs.StatusProvider;
+import com.microsoft.alm.plugin.idea.tfvc.core.tfs.TfsFileUtil;
 import com.microsoft.alm.plugin.idea.tfvc.core.tfs.VersionControlPath;
 import org.jetbrains.annotations.NotNull;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.Collections;
+import java.util.List;
 
 /**
  * Adds changes to change log as the correct status
  */
 class ChangelistBuilderStatusVisitor extends StatusProvider.StatusAdapter {
-    private static final Logger logger = LoggerFactory.getLogger(ChangelistBuilderStatusVisitor.class);
-
     @NotNull
     private final Project project;
     @NotNull
     private final ChangelistBuilder changelistBuilder;
+    @Nullable
+    private List<Workspace.Mapping> workspaceMappings;
 
     public ChangelistBuilderStatusVisitor(final @NotNull Project project,
                                           final @NotNull ChangelistBuilder changelistBuilder) {
@@ -56,8 +56,7 @@ class ChangelistBuilderStatusVisitor extends StatusProvider.StatusAdapter {
 
     public void checkedOutForEdit(final @NotNull FilePath localPath, final boolean localItemExists, final @NotNull ServerStatus serverStatus) {
         if (localItemExists) {
-            TFSContentRevision baseRevision =
-                    TFSContentRevision.create(project, localPath, serverStatus.localVer, serverStatus.modicationDate);
+            final ContentRevision baseRevision = createBaseRevision(localPath, serverStatus);
             changelistBuilder.processChange(new Change(baseRevision, CurrentContentRevision.create(localPath)), TFSVcs.getKey());
         } else {
             changelistBuilder.processLocallyDeletedFile(localPath);
@@ -77,24 +76,16 @@ class ChangelistBuilderStatusVisitor extends StatusProvider.StatusAdapter {
     public void scheduledForDeletion(final @NotNull FilePath localPath,
                                      final boolean localItemExists,
                                      final @NotNull ServerStatus serverStatus) {
-        TFSContentRevision baseRevision =
-                TFSContentRevision.create(project, localPath, serverStatus.localVer, serverStatus.modicationDate);
-        changelistBuilder.processChange(new Change(baseRevision, null), TFSVcs.getKey());
+        changelistBuilder.processChange(new Change(createBaseRevision(localPath, serverStatus), null), TFSVcs.getKey());
     }
 
     public void renamedCheckedOut(final @NotNull FilePath localPath, final boolean localItemExists, final @NotNull ServerStatus serverStatus) {
-        if (localItemExists) {
-            final ContentRevision before = getPreviousRenamedRevision(localPath, serverStatus.localVer);
-            final ContentRevision after = CurrentContentRevision.create(localPath);
-            changelistBuilder.processChange(new Change(before, after), TFSVcs.getKey());
-        } else {
-            changelistBuilder.processLocallyDeletedFile(localPath);
-        }
+        renamed(localPath, localItemExists, serverStatus);
     }
 
     public void renamed(final @NotNull FilePath localPath, final boolean localItemExists, final @NotNull ServerStatus serverStatus) {
         if (localItemExists) {
-            final ContentRevision before = getPreviousRenamedRevision(localPath, serverStatus.localVer);
+            final ContentRevision before = createBaseRevision(getOldPath(localPath, serverStatus), serverStatus);
             final ContentRevision after = CurrentContentRevision.create(localPath);
             changelistBuilder.processChange(new Change(before, after), TFSVcs.getKey());
         } else {
@@ -104,13 +95,10 @@ class ChangelistBuilderStatusVisitor extends StatusProvider.StatusAdapter {
 
     public void unversioned(final @NotNull FilePath localPath, final boolean localItemExists, final @NotNull ServerStatus serverStatus) {
         if (localItemExists) {
-            final VirtualFile filePath = localPath.getVirtualFile();
-            if (filePath == null) {
-                // for files that were deleted w/o using the VCS
-                changelistBuilder.processLocallyDeletedFile(localPath);
-            } else {
-                changelistBuilder.processUnversionedFile(localPath);
-            }
+            changelistBuilder.processUnversionedFile(localPath);
+        } else {
+            // for files that were deleted w/o using the VCS
+            changelistBuilder.processLocallyDeletedFile(localPath);
         }
     }
 
@@ -119,29 +107,38 @@ class ChangelistBuilderStatusVisitor extends StatusProvider.StatusAdapter {
     }
 
     /**
-     * Create the previous revision of a file that has been renamed
+     * Creates the revision the pending change is based on. The whole changelist is rebuilt often, so nothing here may
+     * run a command for a particular file: everything is known from the pending change itself.
      *
-     * @param localPath
-     * @param revision
-     * @return
+     * @param basePath local path the base revision is shown with.
      */
-    private TFSContentRevision getPreviousRenamedRevision(final FilePath localPath, final int revision) {
-        // find the original name of file by getting the most recent history entry
-        final ServerContext serverContext = TFSVcs.getInstance(project).getServerContext(false);
-        final ChangeSet lastChangeSet = CommandUtils.getLastHistoryEntryForAnyUser(serverContext, localPath.getPath());
+    private ContentRevision createBaseRevision(final FilePath basePath, final ServerStatus serverStatus) {
+        // At the base version a moved item is known to the server only by its old path.
+        return serverStatus.isMoved()
+                ? TFSContentRevision.createRenameRevision(
+                        project, basePath, serverStatus.localVer, serverStatus.modicationDate, serverStatus.sourceItem)
+                : TFSContentRevision.create(project, basePath, serverStatus.localVer, serverStatus.modicationDate);
+    }
 
-        // check that the history command returned an entry with a change
-        if (lastChangeSet != null && !lastChangeSet.getChanges().isEmpty()) {
-            final String serverPath = lastChangeSet.getChanges().get(0).getServerItem();
-            final String originalPath = CommandUtils.getLocalPathSynchronously(serverContext, serverPath,
-                    TfvcWorkspaceLocator.getWorkspaceName(project));
-
-            return TFSContentRevision.createRenameRevision(project,
-                    VersionControlPath.getFilePath(originalPath, localPath.isDirectory()),
-                    revision,
-                    lastChangeSet.getDate(),
-                    serverPath);
+    /**
+     * Determines the local path the item had before it was moved. It's the current path if the old one isn't available,
+     * i.e. if the item was moved from a folder that isn't mapped.
+     */
+    private FilePath getOldPath(final FilePath localPath, final ServerStatus serverStatus) {
+        if (!serverStatus.isMoved()) {
+            return localPath;
         }
-        return null;
+
+        final String oldPath =
+                TfsFileUtil.translateServerItemToLocalItem(getWorkspaceMappings(), serverStatus.sourceItem, false);
+        return oldPath == null ? localPath : VersionControlPath.getFilePath(oldPath, localPath.isDirectory());
+    }
+
+    private List<Workspace.Mapping> getWorkspaceMappings() {
+        if (workspaceMappings == null) {
+            final Workspace workspace = TfvcWorkspaceLocator.getPartialWorkspace(project, false);
+            workspaceMappings = workspace == null ? Collections.emptyList() : workspace.getMappings();
+        }
+        return workspaceMappings;
     }
 }

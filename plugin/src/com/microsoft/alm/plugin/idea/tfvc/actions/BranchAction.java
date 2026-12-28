@@ -23,10 +23,12 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.fileChooser.FileChooser;
 import com.intellij.openapi.fileChooser.FileChooserDescriptor;
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory;
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.util.Ref;
+import com.intellij.openapi.util.ThrowableComputable;
 import com.intellij.openapi.vcs.AbstractVcsHelper;
 import com.intellij.openapi.vcs.FilePath;
 import com.intellij.openapi.vcs.VcsException;
@@ -67,6 +69,8 @@ public class BranchAction extends SingleItemAction {
 
     protected void execute(final @NotNull SingleItemActionContext actionContext) {
         logger.info("executing...");
+        // Is not null as soon as the server is asked to create the branch
+        final Ref<String> requestedBranch = Ref.create();
         try {
             final ServerContext serverContext = actionContext.getServerContext();
             final Project project = actionContext.getProject();
@@ -93,112 +97,112 @@ public class BranchAction extends SingleItemAction {
             //    return;
             //}
 
-            ProgressManager.getInstance().runProcessWithProgressSynchronously(new Runnable() {
-                public void run() {
-                    ProgressManager.getInstance().getProgressIndicator().setFraction(.1);
-                    // Get the current workspace
-                    final Workspace workspace = CommandUtils.getWorkspace(serverContext, actionContext.getProject());
-                    if (workspace == null) {
-                        throw new RuntimeException(TfPluginBundle.message(TfPluginBundle.KEY_ERRORS_UNABLE_TO_DETERMINE_WORKSPACE));
-                    }
-                    ProgressManager.getInstance().getProgressIndicator().setFraction(.3);
-
-                    final String targetServerPath = d.getTargetPath();
-                    logger.info("TargetServerPath from dialog: " + targetServerPath);
-                    String targetLocalPath = StringUtils.EMPTY;
-                    if (d.isCreateWorkingCopies()) {
-                        logger.info("User selected to sync the new branched copies");
-                        // See if the target path is already mapped
-                        targetLocalPath = CommandUtils.tryGetLocalPath(serverContext, targetServerPath, workspace.getName());
-                        ProgressManager.getInstance().getProgressIndicator().setFraction(.5);
-                        logger.info("targetLocalPath: " + targetLocalPath);
-                        if (StringUtils.isEmpty(targetLocalPath)) {
-                            logger.info("Opening the FileChooser dialog for the user to select where the unmapped branch should be mapped to.");
-                            final FileChooserDescriptor descriptor = FileChooserDescriptorFactory.createSingleFolderDescriptor();
-                            descriptor.setTitle(TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_BRANCH_FILE_CHOOSE_TITLE));
-                            descriptor.setShowFileSystemRoots(true);
-                            final String message = TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_BRANCH_FILE_CHOOSE_DESCRIPTION,
-                                    targetServerPath, workspace.getName());
-                            descriptor.setDescription(message);
-
-                            final VirtualFile selectedFile = chooseFileInUi(descriptor, project);
-                            if (selectedFile == null) {
-                                logger.info("User canceled");
-                                return;
-                            }
-
-                            targetLocalPath = TfsFileUtil.getFilePath(selectedFile).getPath();
-                            logger.info("Adding workspace mapping: " + targetServerPath + " -> " + targetLocalPath);
-                            CommandUtils.addWorkspaceMapping(serverContext, workspace.getName(),
-                                    targetServerPath, targetLocalPath);
-                        }
-                    }
-                    ProgressManager.getInstance().getProgressIndicator().setFraction(.6);
-
-                    // Create the branch
-                    logger.info("Creating branch... isFolder: " + isFolder);
-                    final String comment = TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_BRANCH_COMMENT, sourceServerPath);
-                    try {
-                        CommandUtils.createBranch(serverContext, workingFolder, true, comment, null, sourceServerPath, targetServerPath);
-                    } catch (final BranchAlreadyExistsException e) {
-                        logger.warn("Branch already exists");
-                        IdeaHelper.runOnUIThread(new Runnable() {
-                            @Override
-                            public void run() {
-                                Messages.showErrorDialog(actionContext.getProject(), LocalizationServiceImpl.getInstance().getExceptionMessage(e),
-                                        TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_BRANCH_MESSAGE_TITLE));
-                            }
-                        });
-                        return;
-                    }
-                    ProgressManager.getInstance().getProgressIndicator().setFraction(.7);
-
-                    if (d.isCreateWorkingCopies()) {
-                        logger.info("Get the latest for the branched folder...");
-                        final String localPath = targetLocalPath;
-                        final List<VcsException> errors = new ArrayList<VcsException>();
-
-                        logger.info("Syncing: " + localPath);
-                        final SyncResults syncResults = CommandUtils.syncWorkspace(serverContext, localPath);
-                        ProgressManager.getInstance().getProgressIndicator().setFraction(.8);
-                        if (syncResults.getExceptions().size() > 0) {
-                            for (final SyncException se : syncResults.getExceptions()) {
-                                errors.add(TFSVcs.convertToVcsException(se));
-                            }
-                        }
-
-                        if (!errors.isEmpty()) {
-                            logger.info("Errors found");
-                            AbstractVcsHelper.getInstance(project).showErrors(errors,
-                                    TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_BRANCH_MESSAGE_TITLE));
-                        }
-                    }
-
-                    targetLocalPath = CommandUtils.tryGetLocalPath(serverContext, targetServerPath, workspace.getName());
-                    ProgressManager.getInstance().getProgressIndicator().setFraction(.9);
-                    logger.info("targetLocalPath: " + targetLocalPath);
-                    if (StringUtils.isNotEmpty(targetLocalPath)) {
-                        logger.info("Refresh target parent directory to display in the editor.");
-                        // need to refresh the parent directory to see the new branch show up
-                        final File targetFile = new File(targetLocalPath);
-                        final FilePath[] parent = {VersionControlPath.getFilePath(targetFile.getParent(), true)};
-                        TfsFileUtil.refreshAndInvalidate(project, parent, false);
-                    }
-
-                    final String message = TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_BRANCH_MESSAGE_SUCCESS, sourceServerPath, targetServerPath);
-                    IdeaHelper.runOnUIThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            Messages.showInfoMessage(project, message, TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_BRANCH_MESSAGE_TITLE));
-                        }
-                    });
-
+            // The computable passes the errors on, whereas the platform would report the errors of a runnable as its own
+            ProgressManager.getInstance().runProcessWithProgressSynchronously((ThrowableComputable<Void, RuntimeException>) () -> {
+                ProgressManager.getInstance().getProgressIndicator().setFraction(.1);
+                // Get the current workspace
+                final Workspace workspace = CommandUtils.getWorkspace(serverContext, actionContext.getProject());
+                if (workspace == null) {
+                    throw new RuntimeException(TfPluginBundle.message(TfPluginBundle.KEY_ERRORS_UNABLE_TO_DETERMINE_WORKSPACE));
                 }
-            }, TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_BRANCH_SYNC_PROGRESS), false, project);
+                ProgressManager.getInstance().getProgressIndicator().setFraction(.3);
 
+                final String targetServerPath = d.getTargetPath();
+                logger.info("TargetServerPath from dialog: " + targetServerPath);
+                String targetLocalPath = StringUtils.EMPTY;
+                if (d.isCreateWorkingCopies()) {
+                    logger.info("User selected to sync the new branched copies");
+                    // See if the target path is already mapped
+                    targetLocalPath = CommandUtils.tryGetLocalPath(serverContext, targetServerPath, workspace.getName());
+                    ProgressManager.getInstance().getProgressIndicator().setFraction(.5);
+                    logger.info("targetLocalPath: " + targetLocalPath);
+                    if (StringUtils.isEmpty(targetLocalPath)) {
+                        logger.info("Opening the FileChooser dialog for the user to select where the unmapped branch should be mapped to.");
+                        final FileChooserDescriptor descriptor = FileChooserDescriptorFactory.createSingleFolderDescriptor();
+                        descriptor.setTitle(TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_BRANCH_FILE_CHOOSE_TITLE));
+                        descriptor.setShowFileSystemRoots(true);
+                        final String message = TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_BRANCH_FILE_CHOOSE_DESCRIPTION,
+                                targetServerPath, workspace.getName());
+                        descriptor.setDescription(message);
+
+                        final VirtualFile selectedFile = chooseFileInUi(descriptor, project);
+                        if (selectedFile == null) {
+                            logger.info("User canceled");
+                            return null;
+                        }
+
+                        targetLocalPath = TfsFileUtil.getFilePath(selectedFile).getPath();
+                        logger.info("Adding workspace mapping: " + targetServerPath + " -> " + targetLocalPath);
+                        CommandUtils.addWorkspaceMapping(serverContext, workspace.getName(),
+                                targetServerPath, targetLocalPath);
+                    }
+                }
+                ProgressManager.getInstance().getProgressIndicator().setFraction(.6);
+
+                // Create the branch
+                logger.info("Creating branch... isFolder: " + isFolder);
+                final String comment = TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_BRANCH_COMMENT, sourceServerPath);
+                requestedBranch.set(targetServerPath);
+                CommandUtils.createBranch(serverContext, workingFolder, true, comment, null, sourceServerPath, targetServerPath);
+                ProgressManager.getInstance().getProgressIndicator().setFraction(.7);
+
+                if (d.isCreateWorkingCopies()) {
+                    logger.info("Get the latest for the branched folder...");
+                    final String localPath = targetLocalPath;
+                    final List<VcsException> errors = new ArrayList<VcsException>();
+
+                    logger.info("Syncing: " + localPath);
+                    final SyncResults syncResults = CommandUtils.syncWorkspace(serverContext, localPath);
+                    ProgressManager.getInstance().getProgressIndicator().setFraction(.8);
+                    if (syncResults.getExceptions().size() > 0) {
+                        for (final SyncException se : syncResults.getExceptions()) {
+                            errors.add(TFSVcs.convertToVcsException(se));
+                        }
+                    }
+
+                    if (!errors.isEmpty()) {
+                        logger.info("Errors found");
+                        AbstractVcsHelper.getInstance(project).showErrors(errors,
+                                TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_BRANCH_MESSAGE_TITLE));
+                    }
+                }
+
+                targetLocalPath = CommandUtils.tryGetLocalPath(serverContext, targetServerPath, workspace.getName());
+                ProgressManager.getInstance().getProgressIndicator().setFraction(.9);
+                logger.info("targetLocalPath: " + targetLocalPath);
+                if (StringUtils.isNotEmpty(targetLocalPath)) {
+                    logger.info("Refresh target parent directory to display in the editor.");
+                    // need to refresh the parent directory to see the new branch show up
+                    final File targetFile = new File(targetLocalPath);
+                    final FilePath[] parent = {VersionControlPath.getFilePath(targetFile.getParent(), true)};
+                    TfsFileUtil.refreshAndInvalidate(project, parent, false);
+                }
+
+                final String message = TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_BRANCH_MESSAGE_SUCCESS, sourceServerPath, targetServerPath);
+                IdeaHelper.runOnUIThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        Messages.showInfoMessage(project, message, TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_BRANCH_MESSAGE_TITLE));
+                    }
+                });
+                return null;
+            }, TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_BRANCH_SYNC_PROGRESS), true, project);
+
+        } catch (final ProcessCanceledException e) {
+            logger.info("User canceled");
+            if (!requestedBranch.isNull()) {
+                Messages.showWarningDialog(actionContext.getProject(),
+                        TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_BRANCH_MESSAGE_CANCELED, requestedBranch.get()),
+                        TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_BRANCH_MESSAGE_TITLE));
+            }
+        } catch (final BranchAlreadyExistsException e) {
+            logger.warn("Branch already exists");
+            Messages.showErrorDialog(actionContext.getProject(), LocalizationServiceImpl.getInstance().getExceptionMessage(e),
+                    TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_BRANCH_MESSAGE_TITLE));
         } catch (final Throwable t) {
             logger.warn("Branching failed", t);
-            final String message = TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_BRANCH_MESSAGE_FAILURE, t.getMessage());
+            final String message = TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_BRANCH_MESSAGE_FAILURE,
+                    LocalizationServiceImpl.getInstance().getExceptionMessage(t));
             Messages.showErrorDialog(actionContext.getProject(), message, TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_BRANCH_MESSAGE_TITLE));
         }
     }

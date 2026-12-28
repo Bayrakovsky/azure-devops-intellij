@@ -4,12 +4,10 @@
 package com.microsoft.alm.plugin.idea.tfvc.core;
 
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.microsoft.alm.plugin.authentication.AuthenticationInfo;
 import com.microsoft.alm.plugin.context.ServerContext;
 import com.microsoft.alm.plugin.external.commands.FindWorkspaceCommand;
-import com.microsoft.alm.plugin.external.exceptions.ToolBadExitCodeException;
 import com.microsoft.alm.plugin.external.exceptions.WorkspaceCouldNotBeDeterminedException;
 import com.microsoft.alm.plugin.external.models.ExtendedItemInfo;
 import com.microsoft.alm.plugin.external.models.ItemInfo;
@@ -23,11 +21,13 @@ import com.microsoft.tfs.model.connector.TfsPath;
 import com.microsoft.tfs.model.connector.TfsServerPath;
 import com.microsoft.tfs.model.connector.TfsWorkspaceInfo;
 import com.microsoft.tfs.model.connector.TfvcCheckoutResult;
+import com.microsoft.tfs.model.connector.TfvcRenameResult;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -37,8 +37,6 @@ import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 public class ClassicTfvcClient implements TfvcClient {
-
-    private static final Logger ourLogger = Logger.getInstance(ClassicTfvcClient.class);
 
     public static ClassicTfvcClient getInstance() {
         return ApplicationManager.getApplication().getService(ClassicTfvcClient.class);
@@ -208,28 +206,30 @@ public class ClassicTfvcClient implements TfvcClient {
 
     @NotNull
     @Override
-    public CompletionStage<Boolean> renameFileAsync(
+    public CompletionStage<TfvcRenameResult> renameFilesAsync(
             @Nullable Project project,
             @NotNull ServerContext serverContext,
-            @NotNull Path oldFile,
-            @NotNull Path newFile) {
-        renameFile(project, serverContext, oldFile, newFile);
-        return CompletableFuture.completedFuture(null);
+            @NotNull Map<Path, Path> paths) {
+        return CompletableFuture.completedFuture(renameFiles(project, serverContext, paths));
     }
 
+    @NotNull
     @Override
-    public boolean renameFile(
+    public TfvcRenameResult renameFiles(
             @Nullable Project project,
             @NotNull ServerContext serverContext,
-            @NotNull Path oldFile,
-            @NotNull Path newFile) {
-        try {
-            CommandUtils.renameFile(serverContext, oldFile.toString(), newFile.toString());
-            return true;
-        } catch (ToolBadExitCodeException ex) {
-            ourLogger.error(ex);
-            return false;
+            @NotNull Map<Path, Path> paths) {
+        // `tf rename` accepts only one item
+        boolean isRenamed = false;
+        final List<String> errorMessages = new ArrayList<>();
+        for (Map.Entry<Path, Path> entry : paths.entrySet()) {
+            final TfvcRenameResult result =
+                    CommandUtils.renameFile(serverContext, entry.getKey().toString(), entry.getValue().toString());
+            isRenamed |= result.isRenamed();
+            errorMessages.addAll(result.getErrorMessages());
         }
+
+        return new TfvcRenameResult(isRenamed, !isRenamed && errorMessages.isEmpty(), errorMessages);
     }
 
     @Nullable

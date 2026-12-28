@@ -54,7 +54,7 @@ public class TfsRevisionNumber extends VcsRevisionNumber.Int {
             }
             return new TfsRevisionNumber(Integer.parseInt(sections[0]), sections[1], sections[2]);
         } catch (NumberFormatException e) {
-            logger.error("Could not parse revision number: " + s, e);
+            logger.warn("Could not parse revision number: " + s, e);
             return null;
         }
     }

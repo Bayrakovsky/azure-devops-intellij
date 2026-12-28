@@ -21,6 +21,7 @@ import org.apache.http.auth.AuthScope;
 import org.apache.http.auth.Credentials;
 import org.apache.http.client.CredentialsProvider;
 import org.apache.http.client.HttpClient;
+import org.apache.http.client.config.RequestConfig;
 import org.apache.http.impl.client.BasicCredentialsProvider;
 import org.apache.http.impl.client.CloseableHttpClient;
 import org.apache.http.impl.client.HttpClientBuilder;
@@ -152,6 +153,10 @@ public class ServerContext {
             final CredentialsProvider credentialsProvider = new BasicCredentialsProvider();
             credentialsProvider.setCredentials(AuthScope.ANY, credentials);
             final HttpClientBuilder httpClientBuilder = HttpClientBuilder.create()
+                    .setDefaultRequestConfig(RequestConfig.custom()
+                            .setConnectTimeout(RestClientHelper.CONNECT_TIMEOUT_MS)
+                            .setSocketTimeout(RestClientHelper.READ_TIMEOUT_MS)
+                            .build())
                     .setSSLContext(PluginServiceProvider.getInstance().getCertificateService().getSSLContext());
 
             httpClient = httpClientBuilder.setDefaultCredentialsProvider(credentialsProvider).build();

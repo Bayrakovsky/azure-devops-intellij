@@ -29,12 +29,14 @@ import com.microsoft.alm.plugin.context.ServerContextBuilder;
 import com.microsoft.alm.plugin.context.ServerContextManager;
 import com.microsoft.alm.plugin.idea.common.resources.Icons;
 import com.microsoft.alm.plugin.idea.common.resources.TfPluginBundle;
+import com.microsoft.alm.plugin.idea.common.services.LocalizationServiceImpl;
 import com.microsoft.alm.plugin.idea.common.ui.common.IdeaFileSelector;
 import com.microsoft.alm.plugin.idea.common.ui.common.LoginPageModelImpl;
 import com.microsoft.alm.plugin.idea.common.ui.common.ModelValidationInfo;
 import com.microsoft.alm.plugin.idea.common.ui.common.ServerContextLookupListener;
 import com.microsoft.alm.plugin.idea.common.ui.common.ServerContextLookupPageModel;
 import com.microsoft.alm.plugin.idea.common.ui.common.ServerContextTableModel;
+import com.microsoft.alm.plugin.idea.common.ui.star.StarRequest;
 import com.microsoft.alm.plugin.idea.common.utils.IdeaHelper;
 import com.microsoft.alm.sourcecontrol.webapi.GitHttpClient;
 import git4idea.GitUtil;
@@ -264,7 +266,8 @@ public abstract class ImportPageModelImpl extends LoginPageModelImpl implements 
                     remoteUrlForDisplay = "";
                     logger.error("doImport: Unexpected error during import");
                     logger.warn("doImport", unexpectedError);
-                    notifyImportError(project, TfPluginBundle.message(TfPluginBundle.KEY_IMPORT_ERRORS_UNEXPECTED, unexpectedError.getLocalizedMessage()));
+                    notifyImportError(project, TfPluginBundle.message(TfPluginBundle.KEY_IMPORT_ERRORS_UNEXPECTED,
+                            LocalizationServiceImpl.getInstance().getExceptionMessage(unexpectedError)));
 
                 } finally {
                     if (StringUtils.isNotEmpty(remoteUrlForDisplay)) {
@@ -272,6 +275,7 @@ public abstract class ImportPageModelImpl extends LoginPageModelImpl implements 
                         VcsNotifier.getInstance(project).notifyImportantInfo(null, TfPluginBundle.message(TfPluginBundle.KEY_IMPORT_SUCCEEDED),
                                 TfPluginBundle.message(TfPluginBundle.KEY_IMPORT_SUCCEEDED_MESSAGE, project.getName(), remoteUrlForDisplay, repositoryName),
                                 NotificationListener.URL_OPENING_LISTENER);
+                        StarRequest.operationSucceeded(project);
                     }
                 }
             }
@@ -469,16 +473,16 @@ public abstract class ImportPageModelImpl extends LoginPageModelImpl implements 
                 logger.error("doImport: Failed to create remote git repository name: {} collection: {}", repositoryName, collectionUrl);
                 logger.warn("doImport", t);
                 final String errorMessage;
-                if (t.getMessage().contains("Microsoft.TeamFoundation.Git.Server.GitRepositoryNameAlreadyExists")) {
+                if (StringUtils.contains(t.getMessage(), "Microsoft.TeamFoundation.Git.Server.GitRepositoryNameAlreadyExists")) {
                     //The REST SDK asserts for exceptions that are not handled, there could be a very large number of server exceptions to manually add code for
                     //Handling it here since we are not decided on what to do with exceptions on the REST SDK
                     errorMessage = TfPluginBundle.message(TfPluginBundle.KEY_IMPORT_CREATING_REMOTE_REPO_ALREADY_EXISTS_ERROR,
                             repositoryName, localContext.getTeamProjectURI().toString());
-                } else if (t.getMessage().contains("Microsoft.TeamFoundation.Git.Server.InvalidGitRepositoryNameException")) {
+                } else if (StringUtils.contains(t.getMessage(), "Microsoft.TeamFoundation.Git.Server.InvalidGitRepositoryNameException")) {
                     //name is not valid
                     errorMessage = TfPluginBundle.message(TfPluginBundle.KEY_IMPORT_CREATING_REMOTE_REPO_INVALID_NAME_ERROR,
                             repositoryName);
-                } else if (t.getMessage().contains("Microsoft.TeamFoundation.Git.Server.GitNeedsPermissionException")) {
+                } else if (StringUtils.contains(t.getMessage(), "Microsoft.TeamFoundation.Git.Server.GitNeedsPermissionException")) {
                     // Git permission issue importing
                     errorMessage = TfPluginBundle.message(TfPluginBundle.KEY_IMPORT_CREATING_REMOTE_REPO_PERMISSION_ERROR,
                             repositoryName, localContext.getTeamProjectURI().toString());

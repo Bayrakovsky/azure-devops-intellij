@@ -22,6 +22,7 @@ package com.microsoft.alm.plugin.idea.tfvc.actions;
 
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.project.Project;
@@ -115,6 +116,10 @@ public abstract class MultipleItemAction<TItemInfo extends ItemInfo> extends Dum
             }
         }, TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_LABEL_PROGRESS_GATHERING_INFORMATION));
 
+        if (context.cancelled) {
+            return;
+        }
+
         if (context.hasErrors()) {
             logger.info("Errors found; showing them and exiting");
             showErrors(context);
@@ -122,9 +127,10 @@ public abstract class MultipleItemAction<TItemInfo extends ItemInfo> extends Dum
         }
 
         if (!context.hasItems()) {
-            // Somehow we got here without items selected or we couldn't find the info for them.
-            // This shouldn't happen, but just in case we won't continue
-            logger.warn("We ended up without any items in the list and no errors occurred. We need to understand how this happened.");
+            // The selected items are not mapped to the server or were never added to it
+            logger.warn("No information was found for the selected items");
+            context.errors.add(new VcsException(TfPluginBundle.message(TfPluginBundle.KEY_ACTIONS_TFVC_NO_ITEMS)));
+            showErrors(context);
             return;
         }
 
@@ -156,6 +162,9 @@ public abstract class MultipleItemAction<TItemInfo extends ItemInfo> extends Dum
                 try {
                     logger.info("running with progress: " + progressMessage);
                     runnable.run();
+                } catch (final ProcessCanceledException e) {
+                    logger.info("canceled");
+                    context.cancelled = true;
                 } catch (final Throwable t) {
                     logger.warn("runnable threw an error", t);
                     context.errors.add(TFSVcs.convertToVcsException(t));

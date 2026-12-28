@@ -22,18 +22,28 @@ package com.microsoft.alm.plugin.idea.tfvc.core.tfs.conflicts;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Ref;
 import com.microsoft.alm.plugin.idea.tfvc.ui.resolve.ResolveConflictsController;
+import com.microsoft.alm.plugin.idea.tfvc.ui.resolve.ResolveConflictsDialog;
+import com.microsoft.alm.plugin.idea.tfvc.ui.resolve.ResolveConflictsModel;
 
 /**
  * Handles conflicts interactively with the user to help resolve them
  */
 public class DialogConflictsHandler implements ConflictsHandler {
-    public void resolveConflicts(final Project project, final ResolveConflictHelper conflictHelper) {
+    public boolean resolveConflicts(final Project project, final ResolveConflictHelper conflictHelper) {
+        final Ref<Boolean> isResolved = Ref.create(false);
         ApplicationManager.getApplication().invokeAndWait(new Runnable() {
             public void run() {
-                final ResolveConflictsController controller = new ResolveConflictsController(project, conflictHelper);
-                controller.showModalDialog();
+                final ResolveConflictsModel model = new ResolveConflictsModel(project, conflictHelper);
+                model.loadConflicts();
+                // tf resolves simple conflicts itself, e.g. if different lines of a file were changed
+                if (model.hasConflicts() || model.hasErrors()) {
+                    new ResolveConflictsController(new ResolveConflictsDialog(project), model).showModalDialog();
+                }
+                isResolved.set(!model.hasConflicts() && !model.hasErrors());
             }
         }, ModalityState.defaultModalityState());
+        return isResolved.get();
     }
 }

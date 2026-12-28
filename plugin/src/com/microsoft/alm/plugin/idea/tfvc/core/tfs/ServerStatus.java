@@ -21,6 +21,7 @@ package com.microsoft.alm.plugin.idea.tfvc.core.tfs;
 
 import com.intellij.openapi.vcs.FilePath;
 import com.microsoft.alm.plugin.external.models.PendingChange;
+import org.apache.commons.lang.StringUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -30,8 +31,15 @@ import java.util.Date;
 public abstract class ServerStatus {
     public final int localVer;
     public final boolean isDirectory;
+    /**
+     * Server path of the item at its base version. It differs from the current one if the item itself or any of its
+     * parent directories has been renamed since then.
+     */
     @Nullable
     public final String sourceItem;
+    /**
+     * Current server path of the item, with all the pending renames applied.
+     */
     @Nullable
     public final String targetItem;
     public final String modicationDate;
@@ -57,7 +65,14 @@ public abstract class ServerStatus {
     }
 
     protected ServerStatus(final @NotNull PendingChange pendingChange) {
-        this(Integer.parseInt(pendingChange.getVersion()), new File(pendingChange.getLocalItem()).isDirectory(), pendingChange.getServerItem(), pendingChange.getLocalItem(), pendingChange.getDate());
+        this(Integer.parseInt(pendingChange.getVersion()), new File(pendingChange.getLocalItem()).isDirectory(), pendingChange.getSourceItem(), pendingChange.getServerItem(), pendingChange.getDate());
+    }
+
+    /**
+     * Whether the item had another server path at its base version.
+     */
+    public boolean isMoved() {
+        return StringUtils.isNotEmpty(sourceItem) && !sourceItem.equals(targetItem);
     }
 
     public abstract void visitBy(final @NotNull FilePath localPath, final boolean localItemExists, final @NotNull StatusVisitor statusVisitor);

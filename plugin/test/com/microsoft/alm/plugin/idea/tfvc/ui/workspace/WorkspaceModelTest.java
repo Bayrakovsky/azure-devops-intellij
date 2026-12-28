@@ -4,9 +4,12 @@
 package com.microsoft.alm.plugin.idea.tfvc.ui.workspace;
 
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.vcs.VcsNotifier;
 import com.microsoft.alm.plugin.context.RepositoryContext;
 import com.microsoft.alm.plugin.context.ServerContext;
 import com.microsoft.alm.plugin.context.ServerContextManager;
+import com.microsoft.alm.plugin.external.exceptions.SyncException;
+import com.microsoft.alm.plugin.external.models.SyncResults;
 import com.microsoft.alm.plugin.external.models.Workspace;
 import com.microsoft.alm.plugin.external.utils.CommandUtils;
 import com.microsoft.alm.plugin.idea.IdeaAbstractTest;
@@ -87,7 +90,7 @@ public class WorkspaceModelTest extends IdeaAbstractTest {
         commandUtilsStatic.when(() -> CommandUtils.getWorkspace(any(ServerContext.class), any(Project.class))).thenReturn(workspace);
         commandUtilsStatic.when(() -> CommandUtils.getDetailedWorkspace(any(ServerContext.class), any(Project.class))).thenReturn(workspace);
         commandUtilsStatic.when(() -> CommandUtils.updateWorkspace(any(ServerContext.class), any(Workspace.class), any(Workspace.class))).thenReturn("");
-        commandUtilsStatic.when(() -> CommandUtils.syncWorkspace(any(ServerContext.class), anyString())).thenReturn(null);
+        commandUtilsStatic.when(() -> CommandUtils.syncWorkspace(any(ServerContext.class), anyString())).thenReturn(new SyncResults());
 
         repositoryContext = RepositoryContext.createTfvcContext("/path", name, "project1", workspace.getServerUri());
         repositoryContext_noProject = RepositoryContext.createTfvcContext("/path", name, "", workspace.getServerUri());
@@ -382,12 +385,11 @@ public class WorkspaceModelTest extends IdeaAbstractTest {
     }
 
     @Test(expected = RuntimeException.class)
-    public void testLoadWorkspace_withNoTeamProjectName() {
+    public void testLoadWorkspace_withNoUrl() {
         final WorkspaceModel m = new WorkspaceModel();
         final Project localMockProject = mock(Project.class);
         final RepositoryContext mockRepositoryContext = mock(RepositoryContext.class);
-        when(mockRepositoryContext.getUrl()).thenReturn("URL");
-        when(mockRepositoryContext.getTeamProjectName()).thenReturn(StringUtils.EMPTY);
+        when(mockRepositoryContext.getUrl()).thenReturn(StringUtils.EMPTY);
         when(VcsHelper.getRepositoryContext(localMockProject)).thenReturn(mockRepositoryContext);
         m.loadWorkspace(localMockProject);
 
@@ -500,5 +502,39 @@ public class WorkspaceModelTest extends IdeaAbstractTest {
         AtomicBoolean success = new AtomicBoolean();
         m.saveWorkspaceInternal(authenticatedContext, oldWorkspace, newWorkspace, null, mockProject, "/path", true, () -> success.set(true));
         Assert.assertTrue(success.get());
+    }
+
+    @Test
+    public void testSaveWorkspaceInternal_syncErrorsAreShown() {
+        final SyncException error = new SyncException("No access to $/project/file.txt");
+        commandUtilsStatic.when(() -> CommandUtils.syncWorkspace(any(ServerContext.class), anyString())).thenReturn(
+                new SyncResults(false, Collections.emptyList(), Collections.emptyList(), Collections.emptyList(), Collections.singletonList(error)));
+        final VcsNotifier notifier = mock(VcsNotifier.class);
+        when(mockProject.getService(VcsNotifier.class)).thenReturn(notifier);
+
+        final WorkspaceModel m = new WorkspaceModel();
+        final Workspace workspace = new Workspace(server, name, computer, owner, comment, mappings);
+        final AtomicBoolean finished = new AtomicBoolean();
+        m.saveWorkspaceInternal(authenticatedContext, workspace, workspace, null, mockProject, "/path", true, () -> finished.set(true));
+
+        verify(notifier).notifyError(null,
+                TfPluginBundle.message(TfPluginBundle.KEY_WORKSPACE_DIALOG_NOTIFY_SYNC_ERRORS_TITLE), "No access to $/project/file.txt");
+        Assert.assertTrue("The workspace itself is saved", finished.get());
+    }
+
+    @Test
+    public void testLoadWorkspace_errorIsReported() {
+        final WorkspaceModel m = new WorkspaceModel();
+        final List<Object> events = new ArrayList<>();
+        m.addObserver((model, event) -> events.add(event));
+        when(VcsHelper.getRepositoryContext(mockProject)).thenReturn(null);
+        m.loadWorkspace(mockProject);
+        final ArgumentCaptor<Runnable> task = ArgumentCaptor.forClass(Runnable.class);
+        verify(executor).submitOperationTask(task.capture());
+
+        Assert.assertThrows(RuntimeException.class, () -> task.getValue().run());
+
+        Assert.assertTrue(events.contains(WorkspaceModel.PROP_LOAD_ERROR));
+        Assert.assertEquals(TfPluginBundle.message(TfPluginBundle.KEY_WORKSPACE_DIALOG_ERRORS_CONTEXT_FAILED), m.getLoadError());
     }
 }

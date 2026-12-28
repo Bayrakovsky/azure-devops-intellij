@@ -154,6 +154,31 @@ public class TFSCheckinEnvironmentTest extends MockedIdeaApplicationTest {
                 exceptions.get(0).getMessage().replace('\\', '/'));
     }
 
+    /** The directory of a new file is added together with it. */
+    @Test
+    public void addedDirectoryIsNotAnError() {
+        List<VirtualFile> files = setupAdd();
+        mockAddFiles(ImmutableList.of("/path/to", filePaths.get(0), filePaths.get(1)));
+
+        assertEquals(Collections.emptyList(), tfsCheckinEnvironment.scheduleUnversionedFilesForAddition(files));
+    }
+
+    /** The other files may be added, so the status of all of them has to be refreshed. */
+    @Test
+    public void reasonOfFailedAdditionIsShown() {
+        List<VirtualFile> files = setupAdd();
+        when(CommandUtils.addFiles(eq(mockServerContext), anyList()))
+                .thenThrow(new RuntimeException("The item $/path/to/file1 already exists."));
+
+        List<VcsException> exceptions = tfsCheckinEnvironment.scheduleUnversionedFilesForAddition(files);
+
+        assertEquals(1, exceptions.size());
+        assertEquals("The item $/path/to/file1 already exists.", exceptions.get(0).getMessage());
+        for (VirtualFile file : files) {
+            tfsFileUtilStatic.verify(() -> TfsFileUtil.markFileDirty(mockProject, file));
+        }
+    }
+
     private void setupCommit() {
         Change change1 = mock(Change.class);
         Change change2 = mock(Change.class);

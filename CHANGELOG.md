@@ -5,6 +5,122 @@ All notable changes to the Azure DevOps plugin fork are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.0.11] — 2026-12-28
+
+A large bug-fix release after a review of all actions of the plugin, on an emulated server and on a real
+Team Foundation Server. The IDE can now also send the plugin's errors to the maintainer, and a one-time
+window thanks you for using the plugin.
+
+### Added
+
+- Errors and UI freezes caused by the plugin can now be reported to the maintainer from the IDE:
+  the IDE Internal Errors dialog offers "Report to the Third-Party Plugin", and the report (stack
+  trace, thread dumps for freezes, IDE/OS/plugin versions, optional comment) goes to the plugin's
+  JetBrains Marketplace page. Nothing is sent without the user's consent unless automatic error
+  reporting is enabled in the IDE. The plugin uses JetBrains' standard Marketplace error handler;
+  `SECURITY.md` and `README.md` describe what a report contains.
+- After the first operation the plugin completes successfully (check-in, update, pull request,
+  checkout or import), a small window says thank you and links to the GitHub repository, in case you
+  would like to star it, and to its Discussions. It appears once: "Don't show again" is selected from
+  the start. The window neither blocks the IDE nor takes the keyboard focus, and the plugin sends
+  nothing: your browser opens only if you click a link. The same link is available at any time as
+  "Star on GitHub" in the Feedback menu.
+- The license agreements of the `tf` command-line client and of the TFS SDK are offered when they are
+  needed for the first time. Before, TFVC simply did not work until you found out about `tf eula`.
+- Creating a TFVC branch, and loading the items and branches for the TFVC actions, can be canceled.
+
+### Fixed
+
+Sign-in and connections:
+
+- TFVC no longer waits forever, until the IDE is restarted, if the server could not be reached at first
+  (VPN turned off, proxy, untrusted certificate). If the process of the reactive TFVC client or of `tf`
+  has stopped, the next operation starts it again.
+- Requests to a server that does not answer end with an error after a time limit, and several answers with
+  errors in a row, for example after a password change, no longer block all further requests.
+- Signing in with NTLM no longer fails at random when several requests are sent at the same time.
+- The sign-in window no longer appears twice, a rejected password is not sent again and again (which could
+  lock the account), and canceling the sign-in is not an error. The IDE no longer waits forever if the
+  sign-in in the browser fails.
+- Two open projects of the same collection no longer push each other's connection out, which repeated the
+  sign-in requests before every operation. A workspace mapped at `$/` gets its credentials.
+- The "No proxy for" list of the IDE is respected.
+- The TFVC checkout window and the Git import window list all team projects instead of the first 100.
+
+TFVC files and status:
+
+- Workspaces with a cloaked folder are recognized by the reactive client, and mappings of one level
+  (`$/folder/*`) are supported.
+- Files and folders with ".tf" in their path (`.tfignore`, `*.tf`, `Company.Tfs`) are no longer invisible
+  to TFVC.
+- Renaming, moving and deleting work for folders that are not empty or contain changed, new or ignored
+  files, for ignored files, and for files that are not checked in yet.
+- Files deleted outside the IDE are shown as missing, and can be restored or scheduled for deletion.
+- If the status cannot be loaded, the changes stay in the list and the reason is shown.
+- "Checkout", renaming and moving keep the lock of a file (reactive client). After "Checkout" the file is
+  writable in the editor at once.
+- The list of changes appears faster if there are renamed files (`tf` client): `tf` is no longer started
+  twice for each of them.
+- "Add to .tfignore" explains why a file cannot be added instead of failing with an internal error.
+- Changed files inside a renamed folder, changes of the encoding, and files of a branch are shown and
+  compared correctly. Files with a byte order mark no longer differ in the first line.
+- On Windows, paths with non-Latin characters are read correctly from the output of `tf`. On macOS and
+  Linux, `tf` is found on the `PATH`, and relative paths in its output are resolved correctly.
+
+TFVC check-in, update, history, branches and merges:
+
+- Check-in: a comment keeps its lines and may start with "@"; a changeset that was created is not reported
+  as failed; the reason of a refusal is shown, without the usage text of `tf`.
+- Update: conflicts are shown again until they are resolved, also conflicts of an earlier merge, of deleted
+  files, and of local files that are in the way of new files from the server. Merged files are listed, and
+  no message is lost.
+- The conflict window is no longer empty after a merge or if the details of one conflict are unknown.
+  "Merge" uses the right source of the merge, handles branches without a common version, saves the merged
+  text to the file at once, and does not try to merge binary files.
+- After a merge with open conflicts the plugin no longer says that everything was merged. The change of a
+  file that was renamed in both branches is checked in with the others.
+- Merge no longer replaces the branch you have selected with another one, and it asks for a branch if none
+  is selected. Branch reports a refusal of the server instead of success.
+- Lock and Unlock work again. A failed lock is no longer reported as successful, and the current lock of an
+  item is read correctly from the output of `tf`.
+- Checkout and Edit Workspace name the files that could not be downloaded, and the workspace windows show
+  why a workspace could not be loaded.
+- History, diff and the Repository tab: old versions are shown with their exact content and encoding, the
+  date filter works, and the last changeset of the list shows its changes correctly. Comparing a file that
+  is not on the server, for example after a local rename, no longer causes an error of the IDE.
+- Large answers of the server no longer fail when `tf` runs on Java 24 or later.
+
+Git, pull requests, work items and builds:
+
+- SSH addresses of Azure DevOps (`git@ssh.dev.azure.com:v3/...`) are recognized, and a project may have SSH
+  and HTTPS remotes.
+- A pull request is created in the repository of the selected remote, and `main` is offered as the target.
+  The filter of the Pull Requests tab no longer fails if the server has not checked the merge yet.
+- Work items: "tree" and "direct links" queries work, and folders are no longer offered as queries.
+- The build status follows the current Git branch and uses the default branch of the repository, not always
+  `master`.
+- Pull requests, work items and builds no longer get stuck if several of them are loaded at the same time.
+- Creating a branch for a work item shows why the server has refused it.
+- "Open in browser" works for files and branches with spaces and other special characters in the name.
+- The `vsts checkout` command works while the IDE is running. If the branch of a checkout link does not exist
+  anymore, the default branch is checked out, and a message tells about it.
+
+Windows and settings:
+
+- The IDE no longer freezes while the plugin talks to the server in the Merge, Manage Workspaces, Edit
+  Workspace and settings windows, in the toolbar and in the status bar.
+- Settings: "Reset" and "Test" on the TFVC page work as expected, and updating or deleting a saved password
+  acts on the selected one after the table was sorted.
+- Errors show their reason instead of "Unknown error", an internal key or a stack trace. Expected problems,
+  such as a refused check-in, are no longer reported as errors of the IDE.
+- Visual Studio 2022 and 2026 are found when the plugin looks for its `tf.exe`.
+
+### Changed
+
+- `httpclient` is updated to 4.5.14.
+- About 300 new automated tests. The tests of the reactive backend now also run in CI and before each
+  release.
+
 ## [2.0.10] — 2026-10-29
 
 Bug-fix release for TFVC: adding or deleting files in projects mapped to `<Project>` no longer
@@ -323,6 +439,7 @@ with **TFVC in Rider** as the primary target.
 - **Deadlock when the TEE CLC EULA had not been accepted.** The EULA dialog was shown with
   `invokeAndWait` from a thread holding a read lock; it is now scheduled with `invokeLater`.
 
+[2.0.11]: https://github.com/Bayrakovsky/azure-devops-intellij/releases/tag/v2.0.11
 [2.0.10]: https://github.com/Bayrakovsky/azure-devops-intellij/releases/tag/v2.0.10
 [2.0.9]: https://github.com/Bayrakovsky/azure-devops-intellij/releases/tag/v2.0.9
 [2.0.8]: https://github.com/Bayrakovsky/azure-devops-intellij/releases/tag/v2.0.8

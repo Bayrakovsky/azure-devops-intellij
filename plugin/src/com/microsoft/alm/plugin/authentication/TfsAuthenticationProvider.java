@@ -81,6 +81,16 @@ public class TfsAuthenticationProvider implements AuthenticationProvider {
 
         @Override
         public void run() {
+            try {
+                authenticate();
+            } catch (Throwable t) {
+                // The listener has to be called whatever happens, because somebody waits for the result
+                logger.warn("Async authentication broke", t);
+                AuthenticationListener.Helper.authenticated(listener, null, t);
+            }
+        }
+
+        private void authenticate() {
             logger.info("Async authentication starting");
             AuthenticationListener.Helper.authenticating(listener);
 

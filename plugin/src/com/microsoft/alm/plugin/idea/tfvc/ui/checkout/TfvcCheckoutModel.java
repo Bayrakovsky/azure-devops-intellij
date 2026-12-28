@@ -146,7 +146,16 @@ public class TfvcCheckoutModel implements VcsSpecificCheckoutModel {
                 if (!isAdvancedChecked) {
                     IdeaHelper.setProgress(indicator, 0.50, TfPluginBundle.message(TfPluginBundle.KEY_CHECKOUT_TFVC_PROGRESS_SYNC));
                     // Sync all files recursively
-                    CommandUtils.syncWorkspace(context, localPath);
+                    try {
+                        final String errors = CommandUtils.syncWorkspace(context, localPath).getErrorSummary();
+                        if (!errors.isEmpty()) {
+                            showCheckoutError(project, TfPluginBundle.message(TfPluginBundle.KEY_CHECKOUT_TFVC_SYNC_ERRORS, errors));
+                        }
+                    } catch (final RuntimeException e) {
+                        logger.warn("Error while getting the files of the new workspace", e);
+                        showCheckoutError(project, LocalizationServiceImpl.getInstance().getExceptionMessage(e));
+                        return;
+                    }
                 }
 
                 IdeaHelper.setProgress(indicator, 1.00, "", true);

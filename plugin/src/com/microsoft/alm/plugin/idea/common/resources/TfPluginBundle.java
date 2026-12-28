@@ -119,6 +119,8 @@ public class TfPluginBundle {
     @NonNls
     public static final String KEY_TFVC_ACTION_ADD_TO_TFIGNORE = "Tfvc.Action.AddToTfIgnore";
     @NonNls
+    public static final String KEY_TFVC_ACTION_ADD_TO_TFIGNORE_NOT_MAPPED = "Tfvc.Action.AddToTfIgnore.NotMapped";
+    @NonNls
     public static final String KEY_TFVC_DETERMINE_WORKSPACE_TITLE = "Actions.Tfvc.DetermineWorkspace.Title";
     @NonNls
     public static final String KEY_TFVC_IMPORT_WORKSPACE_TITLE = "Actions.Tfvc.ImportWorkspace.Title";
@@ -130,6 +132,8 @@ public class TfPluginBundle {
     public static final String KEY_TFVC_WORKSPACE_NOT_DETECTED = "Tfvc.WorkspaceNotDetected";
     @NonNls
     public static final String KEY_TFVC_EULA_ACCEPTANCE_IS_REQUIRED = "Tfvc.EulaAcceptanceIsRequired";
+    @NonNls
+    public static final String KEY_TFVC_EULA_NOT_FOUND = "Tfvc.Eula.NotFound";
     @NonNls
     public static final String KEY_TFVC_EULA_SHOW_SDK = "Tfvc.Eula.Show.Sdk";
     @NonNls
@@ -179,6 +183,8 @@ public class TfPluginBundle {
     @NonNls
     public static final String KEY_CHECKOUT_ERRORS_UNEXPECTED = "Checkout.Errors.Unexpected";
     @NonNls
+    public static final String KEY_CHECKOUT_ERRORS_BRANCH_NOT_FOUND = "Checkout.Errors.BranchNotFound";
+    @NonNls
     public static final String KEY_CHECKOUT_ERRORS_AUTHENTICATION_FAILED_TITLE = "CheckoutDialog.Errors.AuthenticationFailed.Title";
     @NonNls
     public static final String KEY_CHECKOUT_TFVC_CREATING_WORKSPACE = "CheckoutDialog.Tfvc.CreatingWorkspace";
@@ -194,6 +200,8 @@ public class TfPluginBundle {
     public static final String KEY_CHECKOUT_TFVC_PROGRESS_SYNC = "CheckoutDialog.Tfvc.Progress.Sync";
     @NonNls
     public static final String KEY_CHECKOUT_TFVC_FAILED_TITLE = "CheckoutDialog.Tfvc.Failed.Title";
+    @NonNls
+    public static final String KEY_CHECKOUT_TFVC_SYNC_ERRORS = "CheckoutDialog.Tfvc.SyncErrors";
     @NonNls
     public static final String KEY_CHECKOUT_TFVC_WORKSPACE_EXISTS = "CheckoutDialog.Tfvc.WorkspaceExists";
     @NonNls
@@ -227,11 +235,31 @@ public class TfPluginBundle {
     @NonNls
     public static final String KEY_FEEDBACK_DIALOG_TITLE = "Feedback.Dialog.Title";
     @NonNls
+    public static final String KEY_FEEDBACK_MENU_STAR = "Feedback.Menu.Star";
+    @NonNls
     public static final String KEY_FEEDBACK_MENU_RATE = "Feedback.Menu.Rate";
     @NonNls
     public static final String KEY_FEEDBACK_MENU_REPORT_ISSUE = "Feedback.Menu.ReportIssue";
     @NonNls
     public static final String KEY_FEEDBACK_MENU_DISCUSSIONS = "Feedback.Menu.Discussions";
+
+    // Star request window
+    @NonNls
+    public static final String KEY_STAR_REQUEST_TITLE = "StarRequest.Title";
+    @NonNls
+    public static final String KEY_STAR_REQUEST_HEADER = "StarRequest.Header";
+    @NonNls
+    public static final String KEY_STAR_REQUEST_MESSAGE = "StarRequest.Message";
+    @NonNls
+    public static final String KEY_STAR_REQUEST_DISCUSSIONS_QUESTION = "StarRequest.Discussions.Question";
+    @NonNls
+    public static final String KEY_STAR_REQUEST_DISCUSSIONS_LINK = "StarRequest.Discussions.Link";
+    @NonNls
+    public static final String KEY_STAR_REQUEST_SIGNATURE = "StarRequest.Signature";
+    @NonNls
+    public static final String KEY_STAR_REQUEST_STAR = "StarRequest.Star";
+    @NonNls
+    public static final String KEY_STAR_REQUEST_DONT_SHOW_AGAIN = "StarRequest.DontShowAgain";
 
     // Select work items dialog
     @NonNls
@@ -562,6 +590,8 @@ public class TfPluginBundle {
     @NonNls
     public static final String KEY_ACTIONS_TFVC_LABEL_PROGRESS_GATHERING_INFORMATION = "Actions.Tfvc.Label.Progress.GatheringInformation";
     @NonNls
+    public static final String KEY_ACTIONS_TFVC_NO_ITEMS = "Actions.Tfvc.NoItems";
+    @NonNls
     public static final String KEY_ACTIONS_TFVC_LABEL_PROGRESS_CREATING_LABEL = "Actions.Tfvc.Label.Progress.CreatingLabel";
     @NonNls
     public static final String KEY_ACTIONS_TFVC_LABEL_SUCCESS_CREATED = "Actions.Tfvc.Label.Success.Created";
@@ -637,6 +667,8 @@ public class TfPluginBundle {
     @NonNls
     public static final String KEY_ACTIONS_TFVC_BRANCH_MESSAGE_FAILURE = "Actions.Tfvc.Branch.Message.Failure";
     @NonNls
+    public static final String KEY_ACTIONS_TFVC_BRANCH_MESSAGE_CANCELED = "Actions.Tfvc.Branch.Message.Canceled";
+    @NonNls
     public static final String KEY_ACTIONS_TFVC_BRANCH_BROWSE_TITLE = "Actions.Tfvc.Branch.Browse.Title";
 
     // TFVC Checkout Action
@@ -681,9 +713,13 @@ public class TfPluginBundle {
     @NonNls
     public static final String KEY_ACTIONS_TFVC_MERGE_BRANCH_ERRORS_NO_CHANGES_TO_MERGE = "Actions.Tfvc.MergeBranch.Errors.NoChangesToMerge";
     @NonNls
+    public static final String KEY_ACTIONS_TFVC_MERGE_BRANCH_PROGRESS_LOADING = "Actions.Tfvc.MergeBranch.Progress.Loading";
+    @NonNls
     public static final String KEY_ACTIONS_TFVC_MERGE_BRANCH_PROGRESS_MERGING = "Actions.Tfvc.MergeBranch.Progress.Merging";
     @NonNls
     public static final String KEY_ACTIONS_TFVC_MERGE_BRANCH_SUCCESS = "Actions.Tfvc.MergeBranch.Success";
+    @NonNls
+    public static final String KEY_ACTIONS_TFVC_MERGE_BRANCH_CONFLICTS_LEFT = "Actions.Tfvc.MergeBranch.ConflictsLeft";
     @NonNls
     public static final String KEY_ACTIONS_TFVC_MERGE_BRANCH_ERRORS_FOUND = "Actions.Tfvc.MergeBranch.Errors.Found";
 
@@ -692,6 +728,10 @@ public class TfPluginBundle {
     public static final String KEY_TFVC_MERGE_BRANCH_DIALOG_TITLE = "Tfvc.MergeBranch.Dialog.Title";
     @NonNls
     public static final String KEY_TFVC_MERGE_BRANCH_DIALOG_OK_BUTTON = "Tfvc.MergeBranch.Dialog.OkButton";
+    @NonNls
+    public static final String KEY_TFVC_MERGE_BRANCH_DIALOG_ERRORS_NO_TARGET = "Tfvc.MergeBranch.Dialog.Errors.NoTarget";
+    @NonNls
+    public static final String KEY_TFVC_MERGE_BRANCH_DIALOG_ERRORS_NO_BRANCHES = "Tfvc.MergeBranch.Dialog.Errors.NoBranches";
     @NonNls
     public static final String KEY_TFVC_MERGE_BRANCH_BROWSE_TITLE = "Tfvc.MergeBranch.Browse.Title";
 
@@ -778,6 +818,8 @@ public class TfPluginBundle {
     @NonNls
     public static final String KEY_TFVC_CONFLICT_COLUMN_TYPE_DELETE_TARGET = "Tfvc.Conflict.Column.Type.DeleteTarget";
     @NonNls
+    public static final String KEY_TFVC_CONFLICT_COLUMN_TYPE_WRITABLE = "Tfvc.Conflict.Column.Type.Writable";
+    @NonNls
     public static final String KEY_TFVC_CONFLICT_COLUMN_TYPE_RESOLVED = "Tfvc.Conflict.Column.Type.Resolved";
     @NonNls
     public static final String KEY_TFVC_CONFLICT_DIALOG_TITLE = "Tfvc.Conflict.Dialog.Title";
@@ -823,6 +865,14 @@ public class TfPluginBundle {
     public static final String KEY_TFVC_CONFLICT_MERGE_ERROR = "Tfvc.Conflict.Merge.Error";
     @NonNls
     public static final String KEY_TFVC_CONFLICT_MERGE_ERROR_CANNOT_MERGE_DELETION = "Tfvc.Conflict.Merge.Error.CannotMergeDeletion";
+    @NonNls
+    public static final String KEY_TFVC_CONFLICT_MERGE_ERROR_CANNOT_MERGE_WRITABLE = "Tfvc.Conflict.Merge.Error.CannotMergeWritable";
+    @NonNls
+    public static final String KEY_TFVC_CONFLICT_MERGE_ERROR_CANNOT_MERGE_UNKNOWN = "Tfvc.Conflict.Merge.Error.CannotMergeUnknown";
+    @NonNls
+    public static final String KEY_TFVC_CONFLICT_MERGE_ERROR_CANNOT_MERGE_BINARY = "Tfvc.Conflict.Merge.Error.CannotMergeBinary";
+    @NonNls
+    public static final String KEY_TFVC_CLIENT_STOPPED = "Tfvc.Client.Stopped";
 
     //TFVC Settings
     @NonNls
@@ -916,6 +966,10 @@ public class TfPluginBundle {
     @NonNls
     public static final String KEY_TFVC_MANAGE_WORKSPACES_RELOAD_ERROR_TITLE = "Tfvc.ManageWorkspaces.Reload.Error.Title";
     @NonNls
+    public static final String KEY_TFVC_MANAGE_WORKSPACES_LOAD_MSG = "Tfvc.ManageWorkspaces.Load.Msg";
+    @NonNls
+    public static final String KEY_TFVC_MANAGE_WORKSPACES_LOAD_ERROR_TITLE = "Tfvc.ManageWorkspaces.Load.Error.Title";
+    @NonNls
     public static final String KEY_TFVC_MANAGE_WORKSPACES_RELOAD_ERROR_MSG = "Tfvc.ManageWorkspaces.Reload.Error.Msg";
     @NonNls
     public static final String KEY_TFVC_MANAGE_WORKSPACES_DELETE_ERROR_TITLE = "Tfvc.ManageWorkspaces.Delete.Error.Title";
@@ -952,6 +1006,8 @@ public class TfPluginBundle {
     public static final String KEY_WORKSPACE_DIALOG_NOTIFY_SUCCESS_TITLE = "WorkspaceDialog.NotifySuccess.Title";
     public static final String KEY_WORKSPACE_DIALOG_NOTIFY_SUCCESS_MESSAGE = "WorkspaceDialog.NotifySuccess.Message";
     public static final String KEY_WORKSPACE_DIALOG_NOTIFY_FAILURE_TITLE = "WorkspaceDialog.NotifyFailure.Title";
+    @NonNls
+    public static final String KEY_WORKSPACE_DIALOG_NOTIFY_SYNC_ERRORS_TITLE = "WorkspaceDialog.NotifySyncErrors.Title";
     public static final String KEY_WORKSPACE_DIALOG_NOTIFY_SUCCESS_SYNC_MESSAGE = "WorkspaceDialog.NotifySuccess.SyncMessage";
     public static final String KEY_WORKSPACE_DIALOG_SAVE_PROGRESS_UPDATING = "WorkspaceDialog.Save.Progress.Updating";
     public static final String KEY_WORKSPACE_DIALOG_SAVE_PROGRESS_SYNCING = "WorkspaceDialog.Save.Progress.Syncing";
