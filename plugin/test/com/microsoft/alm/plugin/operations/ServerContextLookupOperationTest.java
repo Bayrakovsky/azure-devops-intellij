@@ -5,6 +5,7 @@ package com.microsoft.alm.plugin.operations;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.util.concurrent.SettableFuture;
+import com.microsoft.alm.common.ProjectState;
 import com.microsoft.alm.core.webapi.CoreHttpClient;
 import com.microsoft.alm.core.webapi.model.TeamProjectCollectionReference;
 import com.microsoft.alm.core.webapi.model.TeamProjectReference;
@@ -78,8 +79,8 @@ public class ServerContextLookupOperationTest extends AbstractTest {
         });
         try (MockedConstruction<CoreHttpClient> client = Mockito.mockConstruction(CoreHttpClient.class, (mock, settings) -> {
             Mockito.lenient().when(mock.getProjects()).thenReturn(firstPage);
-            Mockito.lenient().when(mock.getProjects(null, 100, 0)).thenReturn(firstPage);
-            Mockito.lenient().when(mock.getProjects(null, 100, 100)).thenReturn(secondPage);
+            Mockito.lenient().when(mock.getProjects(ProjectState.WELL_FORMED, 100, 0)).thenReturn(firstPage);
+            Mockito.lenient().when(mock.getProjects(ProjectState.WELL_FORMED, 100, 100)).thenReturn(secondPage);
         })) {
             operation.doLookup(context, Collections.singletonList(collection));
         }

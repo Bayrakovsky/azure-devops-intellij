@@ -3,6 +3,7 @@
 
 package com.microsoft.alm.plugin.context;
 
+import com.microsoft.alm.common.ProjectState;
 import com.microsoft.alm.core.webapi.CoreHttpClient;
 import com.microsoft.alm.core.webapi.model.TeamProjectReference;
 
@@ -17,12 +18,13 @@ public final class TeamProjects {
 
     /**
      * The server returns only the first 100 projects unless asked for more, so this method goes through all the pages.
+     * The client library doesn't accept a missing state filter here; WELL_FORMED is what the server uses without one.
      */
     public static List<TeamProjectReference> getAll(final CoreHttpClient client) {
         final List<TeamProjectReference> projects = new ArrayList<>();
         List<TeamProjectReference> page;
         do {
-            page = client.getProjects(null, PAGE_SIZE, projects.size());
+            page = client.getProjects(ProjectState.WELL_FORMED, PAGE_SIZE, projects.size());
             if (page != null) {
                 projects.addAll(page);
             }

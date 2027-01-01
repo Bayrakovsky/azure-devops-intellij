@@ -59,6 +59,7 @@
     <change-notes><![CDATA[
       <br />
       <ul>
+        <li>2.0.12: Urgent fix for 2.0.11. Checking out a TFVC repository and importing a project into Git work again: after a successful sign-in the list of team projects stayed empty with "Unexpected errors were encountered while querying the server", on Team Foundation Server and on Azure DevOps Services.</li>
         <li>2.0.11:
           <ul>
             <li>A large bug-fix release after a review of all actions of the plugin, on an emulated server and on a real Team Foundation Server. The main changes are below, the <a href="https://github.com/Bayrakovsky/azure-devops-intellij/blob/master/CHANGELOG.md">changelog</a> has the full list.</li>

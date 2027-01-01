@@ -3,6 +3,7 @@
 
 package com.microsoft.alm.plugin.context;
 
+import com.microsoft.alm.common.ProjectState;
 import com.microsoft.alm.core.webapi.CoreHttpClient;
 import com.microsoft.alm.core.webapi.model.TeamProject;
 import com.microsoft.alm.core.webapi.model.TeamProjectCollection;
@@ -49,7 +50,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.when;
 
 @RunWith(MockitoJUnitRunner.class)
@@ -739,8 +739,8 @@ public class ServerContextManagerTest extends AbstractTest {
             firstPage.add(createProject("Other" + i));
         }
         final TeamProjectReference project = createProject("PROJ001");
-        when(coreHttpClient.getProjects(isNull(), eq(100), eq(0))).thenReturn(firstPage);
-        when(coreHttpClient.getProjects(isNull(), eq(100), eq(100))).thenReturn(Arrays.asList(createProject("Other100"), project));
+        when(coreHttpClient.getProjects(eq(ProjectState.WELL_FORMED), eq(100), eq(0))).thenReturn(firstPage);
+        when(coreHttpClient.getProjects(eq(ProjectState.WELL_FORMED), eq(100), eq(100))).thenReturn(Arrays.asList(createProject("Other100"), project));
 
         final TeamProjectReference result = getProjectFromServer(coreHttpClient, "Proj001");
 
@@ -751,7 +751,7 @@ public class ServerContextManagerTest extends AbstractTest {
     public void getProjectFromServer_notFound() {
         final CoreHttpClient coreHttpClient = Mockito.mock(CoreHttpClient.class);
         when(coreHttpClient.getProject("Proj001")).thenThrow(new RuntimeException("not found"));
-        when(coreHttpClient.getProjects(isNull(), eq(100), eq(0))).thenReturn(Collections.singletonList(createProject("Other")));
+        when(coreHttpClient.getProjects(eq(ProjectState.WELL_FORMED), eq(100), eq(0))).thenReturn(Collections.singletonList(createProject("Other")));
 
         Assert.assertNull(getProjectFromServer(coreHttpClient, "Proj001"));
         Mockito.verify(coreHttpClient, Mockito.times(1)).getProjects(any(), anyInt(), anyInt());

@@ -5,6 +5,20 @@ All notable changes to the Azure DevOps plugin fork are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.0.12] — 2027-01-01
+
+An urgent fix for 2.0.11: the list of team projects did not load after signing in.
+
+### Fixed
+
+- Checking out a TFVC repository and importing a project into Git work again, on Team Foundation Server
+  and on Azure DevOps Services. In 2.0.11 the sign-in succeeded, but the list of team projects stayed
+  empty with "Unexpected errors were encountered while querying the server". Your server, connection
+  and credentials were not the cause. Cloning a Git repository and projects that were already set up
+  were not affected.
+- The team project of a TFVC workspace is found in the project list again if the server does not find
+  it directly by its name.
+
 ## [2.0.11] — 2026-12-28
 
 A large bug-fix release after a review of all actions of the plugin, on an emulated server and on a real
@@ -439,6 +453,7 @@ with **TFVC in Rider** as the primary target.
 - **Deadlock when the TEE CLC EULA had not been accepted.** The EULA dialog was shown with
   `invokeAndWait` from a thread holding a read lock; it is now scheduled with `invokeLater`.
 
+[2.0.12]: https://github.com/Bayrakovsky/azure-devops-intellij/releases/tag/v2.0.12
 [2.0.11]: https://github.com/Bayrakovsky/azure-devops-intellij/releases/tag/v2.0.11
 [2.0.10]: https://github.com/Bayrakovsky/azure-devops-intellij/releases/tag/v2.0.10
 [2.0.9]: https://github.com/Bayrakovsky/azure-devops-intellij/releases/tag/v2.0.9
